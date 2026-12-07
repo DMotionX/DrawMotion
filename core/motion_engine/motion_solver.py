@@ -3,6 +3,13 @@
 from PySide6.QtCore import QPointF, QRectF
 import math
 from typing import Dict, Any, Tuple
+from core.security_engine.engine_guards import sanitize_numeric
+from .presets import resolve_motion_preset
+from .spring_physics import (
+    damped_spring_ease,
+    compute_inertia_tilt,
+    compute_hand_retreat_offset,
+)
 
 class MotionSolver:
     """
@@ -31,6 +38,11 @@ class MotionSolver:
         if t <= 0.0: return 0.0
         if t >= 1.0: return 1.0
         return math.sin(-13.0 * (t + 1.0) * math.pi / 2.0) * math.pow(2.0, -10.0 * t) + 1.0
+
+    @staticmethod
+    def ease_spring(t: float) -> float:
+        """Physically damped harmonic oscillator with exact [0.0, 1.0] endpoint lock."""
+        return damped_spring_ease(t)
 
     @staticmethod
     def ease_bounce(t: float) -> float:
@@ -70,9 +82,11 @@ class MotionSolver:
 
     @classmethod
     def get_easing_func(cls, easing_name: str):
-        easing_name = (easing_name or "smooth").lower()
+        easing_name = str(easing_name).lower() if isinstance(easing_name, str) else "smooth"
         if "elastic" in easing_name:
             return cls.ease_elastic
+        elif "spring" in easing_name:
+            return cls.ease_spring
         elif "bounc" in easing_name:
             return cls.ease_bounce
         elif "back" in easing_name:
@@ -93,12 +107,13 @@ class MotionSolver:
         Calculates the off-screen start position across all 8 cardinal and diagonal directions.
         Guarantees both the item and the placement hand start completely invisible beyond canvas borders.
         """
+        item_scale = sanitize_numeric(item_scale, 1.0, 0.05, 50.0)
         w = item_rect.width() * item_scale
         h = item_rect.height() * item_scale
         hand_margin_x = max(750.0, w)
         hand_margin_y = max(500.0, h)
 
-        dir_clean = (direction or "left").lower().replace("-", "_").replace(" ", "_")
+        dir_clean = str(direction).lower().replace("-", "_").replace(" ", "_") if isinstance(direction, str) else "left"
         
         # 1. Diagonals
         if "top_left" in dir_clean:
@@ -155,8 +170,11 @@ class MotionSolver:
                 "sfx_hint": Optional[str]
             }
         """
-        motion_style = (motion_style or "hand_drag").lower()
-        motion_duration = max(0.4, float(motion_duration or 1.5))
+        motion_style = str(motion_style).lower() if isinstance(motion_style, str) and motion_style.strip() else "hand_drag"
+        direction = str(direction) if isinstance(direction, str) and direction.strip() else "left"
+        time_in_item = sanitize_numeric(time_in_item, -1.0, -10000.0, 100000.0)
+        motion_duration = sanitize_numeric(motion_duration, 1.5, 0.4, 60.0)
+        item_scale = sanitize_numeric(item_scale, 1.0, 0.05, 50.0)
         easing_fn = cls.get_easing_func(easing)
 
         w = item_rect.width() * item_scale
@@ -175,6 +193,20 @@ class MotionSolver:
                 "hand_scale": 1.0,
                 "sfx_hint": None
             }
+
+        preset_solver = resolve_motion_preset(motion_style)
+        if preset_solver is not None:
+            return preset_solver(
+                time_in_item=time_in_item,
+                motion_duration=motion_duration,
+                direction=direction,
+                easing=easing,
+                target_pos=target_pos,
+                item_rect=item_rect,
+                item_scale=item_scale,
+                artboard_rect=artboard_rect,
+                compute_entry_start_pos=cls.compute_entry_start_pos,
+            )
 
         # ---------------------------------------------------------
         # STYLE 1: Hand Drag & Place
@@ -203,11 +235,12 @@ class MotionSolver:
                 curr_y = start_pos.y() + (target_pos.y() - start_pos.y()) * eased
                 curr_pos = QPointF(curr_x, curr_y)
                 hand_pos = QPointF(curr_x + grip_offset_x, curr_y + grip_offset_y)
+                rot_offset = compute_inertia_tilt(progress, easing_fn, direction, max_tilt_deg=4.5)
                 return {
                     "item_pos": curr_pos,
                     "item_scale_mult": 1.0,
                     "item_opacity": 1.0,
-                    "item_rotation_offset": 0.0,
+                    "item_rotation_offset": rot_offset,
                     "hand_visible": True,
                     "hand_pos": hand_pos,
                     "hand_scale": 1.0,
@@ -227,11 +260,11 @@ class MotionSolver:
                 }
             elif time_in_item <= motion_duration:
                 retreat_t = (time_in_item - (travel_dur + settle_dur)) / retreat_dur if retreat_dur > 0 else 1.0
-                eased_retreat = retreat_t * retreat_t
+                ret_dx, ret_dy = compute_hand_retreat_offset(direction, retreat_t, mode="drag", distance=780.0)
                 grip_x = target_pos.x() + grip_offset_x
                 grip_y = target_pos.y() + grip_offset_y
-                curr_hx = grip_x + 600.0 * eased_retreat
-                curr_hy = grip_y + 500.0 * eased_retreat
+                curr_hx = grip_x + ret_dx
+                curr_hy = grip_y + ret_dy
                 return {
                     "item_pos": target_pos,
                     "item_scale_mult": 1.0,
@@ -288,11 +321,12 @@ class MotionSolver:
                 curr_y = start_pos.y() + (target_pos.y() - start_pos.y()) * eased
                 curr_pos = QPointF(curr_x, curr_y)
                 hand_pos = QPointF(curr_x + push_offset_x, curr_y + push_offset_y)
+                rot_offset = compute_inertia_tilt(progress, easing_fn, direction, max_tilt_deg=5.0)
                 return {
                     "item_pos": curr_pos,
                     "item_scale_mult": 1.0,
                     "item_opacity": 1.0,
-                    "item_rotation_offset": 0.0,
+                    "item_rotation_offset": rot_offset,
                     "hand_visible": True,
                     "hand_pos": hand_pos,
                     "hand_scale": 1.0,
@@ -312,9 +346,9 @@ class MotionSolver:
                 }
             elif time_in_item <= motion_duration:
                 lift_t = (time_in_item - (push_dur + settle_dur)) / lift_dur if lift_dur > 0 else 1.0
-                eased_lift = lift_t * lift_t
-                hx = target_pos.x() + push_offset_x + 500.0 * eased_lift
-                hy = target_pos.y() + push_offset_y + 400.0 * eased_lift
+                ret_dx, ret_dy = compute_hand_retreat_offset(direction, lift_t, mode="push", distance=700.0)
+                hx = target_pos.x() + push_offset_x + ret_dx
+                hy = target_pos.y() + push_offset_y + ret_dy
                 return {
                     "item_pos": target_pos,
                     "item_scale_mult": 1.0,
@@ -508,11 +542,12 @@ class MotionSolver:
                 bx = omt * omt * start_pos.x() + 2.0 * omt * eased * ctrl_x + eased * eased * target_pos.x()
                 by = omt * omt * start_pos.y() + 2.0 * omt * eased * ctrl_y + eased * eased * target_pos.y()
                 opacity = min(1.0, max(0.0, progress * 2.0))
+                rot_offset = compute_inertia_tilt(progress, easing_fn, direction, max_tilt_deg=6.0)
                 return {
                     "item_pos": QPointF(bx, by),
                     "item_scale_mult": 1.0,
                     "item_opacity": opacity,
-                    "item_rotation_offset": 0.0,
+                    "item_rotation_offset": rot_offset,
                     "hand_visible": False,
                     "hand_pos": target_pos,
                     "hand_scale": 1.0,
@@ -542,11 +577,12 @@ class MotionSolver:
                 curr_x = start_pos.x() + (target_pos.x() - start_pos.x()) * eased
                 curr_y = start_pos.y() + (target_pos.y() - start_pos.y()) * eased
                 opacity = min(1.0, max(0.0, progress * 1.6))
+                rot_offset = compute_inertia_tilt(progress, easing_fn, direction, max_tilt_deg=5.5)
                 return {
                     "item_pos": QPointF(curr_x, curr_y),
                     "item_scale_mult": 1.0,
                     "item_opacity": opacity,
-                    "item_rotation_offset": 0.0,
+                    "item_rotation_offset": rot_offset,
                     "hand_visible": False,
                     "hand_pos": target_pos,
                     "hand_scale": 1.0,

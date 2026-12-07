@@ -56,7 +56,7 @@ jobs:
 
       - name: Build with Nuitka (Diagnostic Mode)
         run: |
-          python -m nuitka --standalone --plugin-enable=pyside6 --include-qt-plugins=sensible,multimedia,imageformats,iconengines --assume-yes-for-downloads --windows-icon-from-ico="resources/branding/ICO/DrawMotion.ico" --windows-console-mode=force --include-package=components --include-package=core --include-package=advanced_features --include-package=graphics --include-package=services --include-package=asset_library --include-package=utils --include-package=models --include-data-dir="resources=resources" --include-data-dir="bin=bin" --include-data-dir="assets=assets" --include-data-dir="core/security_engine/bin=core/security_engine/bin" --include-data-dir="components/project_hub/qml=components/project_hub/qml" --include-data-dir="components/write_to_image/effects/qml=components/write_to_image/effects/qml" --nofollow-import-to=scipy --output-dir="dist" --output-filename="DrawMotion" main.py
+          python -m nuitka --standalone --plugin-enable=pyside6 --include-qt-plugins=sensible,multimedia,imageformats,iconengines --assume-yes-for-downloads --windows-icon-from-ico="resources/branding/ICO/DrawMotion.ico" --windows-console-mode=force --include-package=components --include-package=core --include-package=advanced_features --include-package=graphics --include-package=services --include-package=asset_library --include-package=utils --include-package=models --include-data-dir="resources=resources" --include-data-dir="bin=bin" --include-data-dir="assets=assets" --include-data-dir="core/security_engine/bin=core/security_engine/bin" --include-data-dir="components/project_hub/qml=components/project_hub/qml" --include-data-dir="components/write_to_image/effects/qml=components/write_to_image/effects/qml" --include-data-files="CHANGELOG.md=CHANGELOG.md" --nofollow-import-to=scipy --output-dir="dist" --output-filename="DrawMotion" main.py
           if (Test-Path "dist\main.dist") { Rename-Item -Path "dist\main.dist" -NewName "DrawMotion" }
           elseif (Test-Path "dist\DrawMotion.dist") { Rename-Item -Path "dist\DrawMotion.dist" -NewName "DrawMotion" }
 
@@ -80,6 +80,7 @@ jobs:
           Write-Host "Qt6 QuickControls2 and Layouts runtime DLLs bundled into application root."
 
           Copy-Item -Force "build_assets\Debug_DrawMotion.bat" "dist\DrawMotion\Debug_DrawMotion.bat"
+          Copy-Item -Force "CHANGELOG.md" "dist\DrawMotion\CHANGELOG.md"
           Compress-Archive -Path "dist\DrawMotion" -DestinationPath "dist\DrawMotion_DeveloperEdition.zip"
 
       - name: Upload Developer Build Artifact
@@ -136,7 +137,7 @@ jobs:
 
       - name: Build with Nuitka (Production Mode)
         run: |
-          python -m nuitka --standalone --plugin-enable=pyside6 --include-qt-plugins=sensible,multimedia,imageformats,iconengines --assume-yes-for-downloads --windows-icon-from-ico="resources/branding/ICO/DrawMotion.ico" --windows-console-mode=disable --include-package=components --include-package=core --include-package=advanced_features --include-package=graphics --include-package=services --include-package=asset_library --include-package=utils --include-package=models --include-data-dir="resources=resources" --include-data-dir="bin=bin" --include-data-dir="assets=assets" --include-data-dir="core/security_engine/bin=core/security_engine/bin" --include-data-dir="components/project_hub/qml=components/project_hub/qml" --include-data-dir="components/write_to_image/effects/qml=components/write_to_image/effects/qml" --nofollow-import-to=scipy --output-dir="dist" --output-filename="DrawMotion" main.py
+          python -m nuitka --standalone --plugin-enable=pyside6 --include-qt-plugins=sensible,multimedia,imageformats,iconengines --assume-yes-for-downloads --windows-icon-from-ico="resources/branding/ICO/DrawMotion.ico" --windows-console-mode=disable --include-package=components --include-package=core --include-package=advanced_features --include-package=graphics --include-package=services --include-package=asset_library --include-package=utils --include-package=models --include-data-dir="resources=resources" --include-data-dir="bin=bin" --include-data-dir="assets=assets" --include-data-dir="core/security_engine/bin=core/security_engine/bin" --include-data-dir="components/project_hub/qml=components/project_hub/qml" --include-data-dir="components/write_to_image/effects/qml=components/write_to_image/effects/qml" --include-data-files="CHANGELOG.md=CHANGELOG.md" --nofollow-import-to=scipy --output-dir="dist" --output-filename="DrawMotion" main.py
           if (Test-Path "dist\main.dist") { Rename-Item -Path "dist\main.dist" -NewName "DrawMotion" }
           elseif (Test-Path "dist\DrawMotion.dist") { Rename-Item -Path "dist\DrawMotion.dist" -NewName "DrawMotion" }
 
@@ -157,6 +158,7 @@ jobs:
           Copy-Item -Force "$pysideDir\Qt6QuickLayouts*.dll" "dist\DrawMotion\"
           Copy-Item -Force "$pysideDir\Qt6QuickShapes*.dll" "dist\DrawMotion\"
           Copy-Item -Force "$pysideDir\Qt6QmlCore*.dll" "dist\DrawMotion\"
+          Copy-Item -Force "CHANGELOG.md" "dist\DrawMotion\CHANGELOG.md"
           Write-Host "Qt6 QuickControls2 and Layouts runtime DLLs bundled into application root for installer."
 
       - name: Update Installer Version

@@ -35,6 +35,8 @@ class WriteToImageModel(BaseItemModel):
     
     def __post_init__(self):
         self.item_type = "write_to_image"
+        from .kinematics_profile import resolve_writing_algorithm
+        resolve_writing_algorithm(self)
 
     def to_dict(self) -> Dict[str, Any]:
         data = super().to_dict()

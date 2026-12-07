@@ -4,6 +4,48 @@ All notable changes to this project are documented in this file.
 
 This project adheres to Semantic Versioning (`MAJOR.MINOR.PATCH`).
 
+## [1.8.0] - 2026-12-07
+
+### Physics-Driven Motion Graphics Engine, Crisp Two-Pass Handwriting, Live Trajectory Overlay & Security Hardening
+
+This release delivers a major upgrade across both core animation engines and the studio workflow: a unified scientific handwriting pipeline with 16-bit progressive clarity and natural hand dynamics, a physics-based Motion Graphics engine powered by damped harmonic springs, inertia tilt, and an isolated live canvas trajectory overlay, multi-scene clipboard and timeline reordering improvements, and strict payload security hardening.
+
+#### Handwriting Engine, Crisp Rendering & Hand Dynamics (`Write-to-Image`)
+* **Unified Kinematics Resolver & Instant Preview (`kinematics_profile`):** Resolved algorithm shadowing between `writing_algorithm` and `algorithm_style` via `resolve_writing_algorithm()`, adding lightweight `regenerate_time_map()` recalculation on style switches in the Inspector without regenerating cached PNG assets.
+* **Refined Stutter-Free Handwriting Profiles:** Calibrated stroke cadence and word-boundary timing (`pause_scaler.py` and `stroke_orchestrator.py`) around two fluid, distinct profiles:
+  - **Natural Human (Two-Pass Calligraphy Flow):** Continuous smooth primary word strokes followed naturally by dots, nuqat, and diacritics with gentle breathing transitions.
+  - **Steady Academic (Smooth Unbroken Glide):** Calm, sequential, constant-rate flow ideal for formal explanations and captions.
+* **Crisp 60 FPS Display Pyramid & 16-Bit Progressive Reveal (`render_quality`):**
+  - Upgraded internal progressive timing maps to `uint16` (`65,534` steps with reserved `65535` background), eliminating coarse character-level stepping, late end-of-sentence pops, and faint opacity washouts.
+  - Introduced `TextDisplayPyramid` using exact `2:1` `cv2.INTER_AREA` downsampling (`2.5x` workspace preview / `5.0x` zoomed editing & export) composited strictly at `1:1` physical pixels with 1px stroke halo time-map dilation (`_downsample_time_map`) for crisp glyph outlines.
+  - Enabled `Qt.TransformationMode.SmoothTransformation` on `WritingHandItem` and increased `BASE_RENDER_WIDTH` to `900px` while preserving calibrated scene dimensions.
+* **Ergonomic Hand Physics (`hand_dynamics`):** Added EMA-damped `WristTiltController` (`±5.5°`) and `AirborneLiftController` for natural wrist inclination and inter-word/diacritic pen hops, with immediate zero-drift reset on stop/hide and instant toggle control via `writing_hand_dynamics`.
+
+#### Physics-Driven Motion Graphics Engine & Visual Trajectory Guides
+* **Harmonic Damped Spring Physics (`core/motion_engine/spring_physics/`):** Implemented exact boundary-normalized `damped_spring_ease` supporting underdamped, critically damped, and overdamped regimes, wired into `MotionSolver` and the Inspector as **Damped Spring (Physics)** (`spring`).
+* **Inertia Tilt & Directional Hand Retreat:** Activated velocity-coupled rotational inertia (`inertia_tilt.py`) across `hand_drag`, `hand_push`, `slide`, and `arc_glide` with guaranteed `0.0°` settle (`Zero-Drift`), and replaced fixed `+600, +500` hand retreat offsets with entry-aware exit trajectories (`retreat_vector.py`).
+* **Modular Preset System & Three New Motion Styles (`core/motion_engine/presets/`):**
+  - **Spring & Snap:** Directional damped-spring launch with centered scale overshoot, inertia lean, and arrival snap cue.
+  - **Pendulum Swing:** Damped rotational pendulum oscillation settling smoothly at rest.
+  - **Kinetic Soft Float:** Airy presentation float with vertical buoyancy and smooth opacity transition.
+* **Isolated Canvas Motion Trajectory Overlay (`components/canvas/motion_overlay/`):** Added `MotionTrajectoryOverlay` to display dashed directional vector paths and arrowheads (or concentric focus rings) whenever a Motion item is selected; updates live during drag or Inspector edits and hides automatically during playback and video export without polluting `user_items`, `SmartScheduler`, or `.drawmotion` saves.
+
+#### Security Hardening, Export Stability & Payload Guards
+* **Engine Payload Sanitizer (`core/security_engine/engine_guards/`):**
+  - **Path Traversal & Null-Byte Isolation:** Enforced `sanitize_cache_id()` and `build_safe_cache_paths()` validated through `SecurityEngine.is_safe_path()` to confine all `render_text_to_image()` assets strictly inside `assets/write_to_image/`.
+  - **QImage Memory / DoS Ceiling & Numeric Validation:** Enforced an `8192×8192` pixel cap (`clamp_text_image_dimensions`) and shielded `WriteToImageGraphicsItem.from_dict()`, `sanitize_char_map()`, `sanitize_motion_settings()`, `MotionEngine`, and `MotionSolver` against `NaN`, `Inf`, negative durations, and JSON type confusion.
+* **Export Pipeline Fix:** Resolved a missing `QRectF` import in `AnimatedStrokeItem.paint()` uncovered during selected-item frame export verification.
+
+#### Studio Workflow, Timeline & Workspace Enhancements
+* **Drag-and-Drop Scene Reordering:** Added full scene reordering across the Timeline (`scenes_layer.py`) and Left Panel scene cards (`panel.py`) backed by undoable command synchronization (`core/commands.py`).
+* **Cross-Scene Clipboard & Context Duplication:** Enabled copy/paste and right-click duplicate operations directly onto the clicked target artboard across scenes (`clipboard_manager.py`, `view.py`).
+* **Asset Library Folders & Real-Time Algorithm Refresh:** Added folder organization dialogs and instant `AnimatedImageItem` drawing style updates without requiring scene switching.
+
+#### Automated Testing & Verification
+* **Comprehensive Regression & Security Audit Suite:** Expanded automated test coverage across writing kinematics, render quality, spring motion physics, payload sanitization, Zip-Slip resistance, studio workflows, and dual-engine frame-by-frame export verification — passing **211 passed, 1 skipped** across the repository.
+
+---
+
 ## [1.7.14] - 2026-10-31
 
 ### Piece-by-Piece Semantic Drawing Isolation, Timeline Stability Shield & Native Security Engine

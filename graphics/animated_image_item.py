@@ -44,6 +44,8 @@ class PlannerWorker(QObject):
             refined_segments = []
             
             for segment in timed_segments:
+                if self.is_cancelled:
+                    return
                 pts = segment["points"]
                 if not pts: 
                     continue
@@ -234,6 +236,7 @@ class AnimatedImageItem(QGraphicsObject):
                         except Exception:
                             pass
                     old_thread.quit()
+                    old_thread.wait(200)
                     old_thread.wait(300)
             except Exception:
                 pass
@@ -297,6 +300,11 @@ class AnimatedImageItem(QGraphicsObject):
             self.drawing_style = style_name
             self._plan_loaded  = False
             self._timed_segments = []
+            self._last_drawn_progress = -1.0
+            self._active_paint_idx = 0
+            self._active_target_idx = 0
+            if getattr(self, '_progress', 0.0) >= 1.0:
+                self._progress = 0.0
             self.build_plan_async()
 
     def set_drawing_direction(self, direction: str):
@@ -346,6 +354,7 @@ class AnimatedImageItem(QGraphicsObject):
                         except Exception:
                             pass
                     old_thread.quit()
+                    old_thread.wait(200)
             except Exception:
                 pass
             finally:

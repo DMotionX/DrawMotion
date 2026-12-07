@@ -1,6 +1,7 @@
 from PySide6.QtCore import QPointF, QRectF
 from typing import Dict, Any, Optional
 from .motion_solver import MotionSolver
+from core.security_engine.engine_guards import sanitize_motion_settings, sanitize_numeric
 
 class MotionEngine:
     """
@@ -49,27 +50,23 @@ class MotionEngine:
         """
         cls.ensure_item_motion_cached(item)
 
-        time_in_item = time_sec - start_time
-        settings = getattr(item, 'motion_settings', {}) or {}
-        
-        motion_style = settings.get("style", "hand_drag")
-        direction = settings.get("direction", "left")
-        
-        # Respect user's motion speed/duration setting from Inspector slider:
-        # The entrance movement runs for the user-selected duration, capped by action_duration.
-        try:
-            user_dur = float(settings.get("duration", 1.5))
-            if user_dur <= 0:
-                user_dur = 1.5
-        except (ValueError, TypeError):
-            user_dur = 1.5
+        safe_time = sanitize_numeric(time_sec, 0.0, -10000.0, 100000.0)
+        safe_start = sanitize_numeric(start_time, 0.0, -10000.0, 100000.0)
+        safe_action_dur = sanitize_numeric(action_duration, 1.5, 0.0, 3600.0)
 
-        if action_duration > 0:
-            motion_dur = max(0.3, min(action_duration, user_dur))
+        time_in_item = safe_time - safe_start
+        settings = sanitize_motion_settings(getattr(item, 'motion_settings', None))
+
+        motion_style = settings["style"]
+        direction = settings["direction"]
+        user_dur = settings["duration"]
+
+        if safe_action_dur > 0:
+            motion_dur = max(0.3, min(safe_action_dur, user_dur))
         else:
             motion_dur = max(0.3, user_dur)
-            
-        easing = settings.get("easing", "smooth")
+
+        easing = settings["easing"]
 
         target_pos = item._motion_target_pos
         item_rect = item.boundingRect()

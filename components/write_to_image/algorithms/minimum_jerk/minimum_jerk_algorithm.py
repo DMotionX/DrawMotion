@@ -7,6 +7,7 @@ graceful, and non-fatiguing hand trajectories without abrupt starts or stops.
 
 import numpy as np
 from ..base_algorithm import BaseWritingAlgorithm
+from ...kinematics_profile.pause_scaler import detect_strokes, apply_proportional_pauses
 
 
 class MinimumJerkAlgorithm(BaseWritingAlgorithm):
@@ -34,16 +35,7 @@ class MinimumJerkAlgorithm(BaseWritingAlgorithm):
         seeds_arr = np.array(seeds, dtype=float)
 
         # 1. Stroke boundary detection
-        dists = np.sqrt(np.sum((seeds_arr[1:] - seeds_arr[:-1]) ** 2, axis=1))
-        jump_threshold = 8.0
-        jump_indices = np.where(dists > jump_threshold)[0]
-
-        strokes = []
-        start_idx = 0
-        for j_idx in jump_indices:
-            strokes.append((start_idx, j_idx + 1))
-            start_idx = j_idx + 1
-        strokes.append((start_idx, N))
+        strokes, dists = detect_strokes(seeds_arr, jump_threshold=8.0)
 
         dt_full = np.zeros(N, dtype=float)
 
@@ -70,18 +62,15 @@ class MinimumJerkAlgorithm(BaseWritingAlgorithm):
                     # Map normalized arc length to minimum jerk time parameter u
                     u_pts = np.interp(s_norm, s_lookup, u_lookup)
                     # Instantaneous minimum-jerk velocity: 30 * u^2 * (1 - u)^2
-                    # Added baseline floor (0.35) to prevent infinite dt at boundaries
-                    v_profile = 0.35 + 0.65 * (30.0 * (u_pts ** 2) * ((1.0 - u_pts) ** 2) / 1.875)
+                    v_profile = 0.45 + 0.55 * (30.0 * (u_pts ** 2) * ((1.0 - u_pts) ** 2) / 1.875)
                 else:
                     v_profile = np.ones(stroke_len, dtype=float)
 
                 s_step_dists = np.concatenate(([1.0], seg_dists))
-                dt_full[s_start:s_end] = s_step_dists / np.clip(v_profile, 0.25, 4.0)
+                dt_full[s_start:s_end] = s_step_dists / np.clip(v_profile, 0.35, 2.5)
 
-            # Settle pause for pen lift
-            if stroke_idx > 0:
-                jump_dist = dists[s_start - 1]
-                dt_full[s_start] += (jump_dist / 16.0) + 0.035
+        # Ultra-gentle continuous academic flow (~2% inter-stroke continuity)
+        apply_proportional_pauses(dt_full, strokes, dists, pause_budget_ratio=0.02)
 
         # 3. Cumulative integration and normalization
         times = np.cumsum(dt_full)

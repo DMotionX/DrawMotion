@@ -10,6 +10,8 @@ import numpy as np
 from .models import WriteToImageModel
 from .text_editor import TextEditorWidget
 from .time_map_generator import generate_time_map
+from .kinematics_profile import resolve_writing_algorithm, sync_writing_algorithm
+from .render_quality import TextDisplayPyramid, build_feathered_reveal_mask
 
 class WriteToImageGraphicsItem(QGraphicsObject):
     def __init__(self, model, canvas_workspace=None):
@@ -76,7 +78,12 @@ class WriteToImageGraphicsItem(QGraphicsObject):
         return arabic_chars > english_chars
 
     def _load_image(self):
-        if self.model.image_path and os.path.exists(self.model.image_path):
+        if (
+            isinstance(self.model.image_path, str)
+            and "\0" not in self.model.image_path
+            and self.model.image_path
+            and os.path.exists(self.model.image_path)
+        ):
             # 1. Load the clean base text for accurate time map skeletonization
             self._original_image = QImage(self.model.image_path)
             
@@ -92,32 +99,12 @@ class WriteToImageGraphicsItem(QGraphicsObject):
             
             # Use DevicePixelRatio to maintain crispness at 5x scale WITHOUT using self.setScale(0.2)
             self._pixmap.setDevicePixelRatio(5.0)
+            self._time_map_hi = None
+            self._display_pyramid = None
             
-            # Load char map
-            char_map = []
-            map_path = self.model.image_path.replace(".png", "_charmap.json")
-            if os.path.exists(map_path):
-                import json
-                try:
-                    with open(map_path, "r", encoding="utf-8") as f:
-                        char_map = json.load(f)
-                except Exception:
-                    pass
-                    
-            # Generate Time Map for smooth human-like reveal using the clean base image!
-            algo_name = getattr(self.model, 'writing_algorithm', None) or getattr(self.model, 'algorithm_style', 'realistic_hybrid')
-            res = generate_time_map(
-                self._original_image, 
-                self.is_rtl, 
-                char_map=char_map, 
-                algorithm=algo_name, 
-                return_trajectory=True
-            )
-            if isinstance(res, tuple):
-                self._time_map, self._trajectory = res
-            else:
-                self._time_map = res
-                self._generate_trajectory()
+            self.regenerate_time_map()
+            active_tm = self._time_map_hi if getattr(self, '_time_map_hi', None) is not None else getattr(self, '_time_map', None)
+            self._display_pyramid = TextDisplayPyramid(self._pixmap, active_tm)
             
             # Auto-upgrade old models that had scale_w = 0.2 due to previous hack
             if getattr(self.model, 'scale_w', 1.0) == 0.2:
@@ -136,6 +123,60 @@ class WriteToImageGraphicsItem(QGraphicsObject):
             self.update()
         else:
             self._pixmap = None
+            self._time_map_hi = None
+            self._display_pyramid = None
+
+    def _load_char_map(self) -> list:
+        """Loads cached character bounding boxes alongside the rendered text image."""
+        if not getattr(self.model, 'image_path', ''):
+            return []
+        map_path = self.model.image_path.replace(".png", "_charmap.json")
+        if os.path.exists(map_path) and "\0" not in map_path:
+            import json
+            from core.security_engine.engine_guards import sanitize_char_map
+            try:
+                with open(map_path, "r", encoding="utf-8") as f:
+                    return sanitize_char_map(json.load(f))
+            except Exception:
+                pass
+        return []
+
+    def regenerate_time_map(self):
+        """
+        Rebuilds only the kinematic time map and trajectory from `_original_image`
+        when the handwriting algorithm changes, avoiding unnecessary PNG re-rendering.
+        """
+        if not getattr(self, '_original_image', None) or self._original_image.isNull():
+            self._load_image()
+            return
+
+        char_map = self._load_char_map()
+        algo_name = resolve_writing_algorithm(self.model)
+        res = generate_time_map(
+            self._original_image,
+            self.is_rtl,
+            char_map=char_map,
+            algorithm=algo_name,
+            return_trajectory=True,
+            return_hi_res=True,
+        )
+        if isinstance(res, tuple):
+            if len(res) >= 3:
+                self._time_map, self._trajectory, self._time_map_hi = res[0], res[1], res[2]
+            else:
+                self._time_map, self._trajectory = res[0], res[1]
+                self._time_map_hi = None
+        else:
+            self._time_map = res
+            self._time_map_hi = None
+            self._generate_trajectory()
+
+        if getattr(self, '_display_pyramid', None) is not None:
+            active_tm = self._time_map_hi if self._time_map_hi is not None else self._time_map
+            self._display_pyramid.update_time_map(active_tm)
+
+        self._last_drawn_progress = -1.0
+        self.update()
 
     def _generate_trajectory(self):
         if hasattr(self, '_trajectory') and self._trajectory and len(self._trajectory) == 256:
@@ -281,38 +322,46 @@ class WriteToImageGraphicsItem(QGraphicsObject):
             
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        
-        if p >= 1.0 or getattr(self, '_time_map', None) is None:
-            painter.drawPixmap(0, 0, self._pixmap)
+
+        pyramid = getattr(self, '_display_pyramid', None)
+        level = pyramid.select_level(painter) if pyramid is not None else None
+        if level is not None:
+            render_pix, render_img, render_tm, dpr = level
+        else:
+            render_pix = self._pixmap
+            render_img = self._pixmap.toImage()
+            render_tm = getattr(self, '_time_map', None)
+            dpr = self._pixmap.devicePixelRatio()
+
+        if p >= 1.0 or render_tm is None:
+            painter.drawPixmap(0, 0, render_pix)
             return
-            
-        # Fast Dynamic Time-Map Mask (Human-like text reveal, 0% CPU lag)
-        threshold_val = int(p * 255)
-        # mask = 255 where time_map <= threshold_val
-        _, mask = cv2.threshold(self._time_map, threshold_val, 255, cv2.THRESH_BINARY_INV)
-        
+
+        # Crisp Time-Map Reveal Mask: composite strictly at 1:1 physical pixels (dpr=1.0)
+        # before setting final devicePixelRatio so fractional preview DPR never blurs strokes.
+        mask = build_feathered_reveal_mask(render_tm, p)
+
         h, w = mask.shape
         mask_bytes = mask.tobytes()
-        dpr = self._pixmap.devicePixelRatio()
         mask_qimage = QImage(mask_bytes, w, h, w, QImage.Format.Format_Alpha8)
-        mask_qimage.setDevicePixelRatio(dpr)
-        
-        # High-DPI buffer preservation: use actual physical pixel dimensions (toImage().size())
-        # to prevent 25x pixel loss and blurriness!
-        full_size = self._pixmap.toImage().size()
+
+        if pyramid is not None:
+            raw_img = pyramid.get_unscaled_image(render_img)
+        else:
+            raw_img = render_img.copy()
+            raw_img.setDevicePixelRatio(1.0)
+
+        full_size = raw_img.size()
         temp_img = QImage(full_size, QImage.Format.Format_ARGB32_Premultiplied)
         temp_img.fill(Qt.GlobalColor.transparent)
-        temp_img.setDevicePixelRatio(dpr)
-        
+
         p2 = QPainter(temp_img)
-        p2.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p2.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        # Draw the display image (with effects)
-        p2.drawImage(0, 0, self._pixmap.toImage())
+        p2.drawImage(0, 0, raw_img)
         p2.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationIn)
         p2.drawImage(0, 0, mask_qimage)
         p2.end()
-        
+
+        temp_img.setDevicePixelRatio(dpr)
         painter.drawImage(0, 0, temp_img)
 
     # ── Interactive Resizing ──────────────────────────────────────────────────
@@ -613,45 +662,46 @@ class WriteToImageGraphicsItem(QGraphicsObject):
     @classmethod
     def from_dict(cls, data):
         from components.write_to_image.models import WriteToImageModel
+        from core.security_engine.engine_guards import clamp_engine_params, sanitize_motion_settings
+
+        raw = data if isinstance(data, dict) else {}
+        safe = clamp_engine_params(raw)
+        safe_motion = sanitize_motion_settings(raw.get("motion_settings"))
+
         model = WriteToImageModel(
-            id=data.get("id", ""),
-            name=data.get("name", "Text"),
-            text=data.get("text", ""),
-            font_family=data.get("font_family", "Arial"),
-            font_size=data.get("font_size", 24),
-            color=data.get("color", "#000000"),
-            is_bold=data.get("is_bold", False),
-            is_italic=data.get("is_italic", False),
-            is_underline=data.get("is_underline", False),
-            width=data.get("width", 0.0),
-            height=data.get("height", 0.0),
-            image_path=data.get("image_path", ""),
-            algorithm_style=data.get("algorithm_style", "linear"),
-            text_effect=data.get("text_effect", "none"),
-            writing_hand_type=data.get("writing_hand_type", "right"),
-            writing_hand_style=data.get("writing_hand_style", "default"),
-            writing_hand_size=data.get("writing_hand_size", 1.0),
-            text_align=data.get("text_align", "auto")
+            id=str(raw.get("id", ""))[:128],
+            name=str(raw.get("name", "Text"))[:128],
+            text=str(raw.get("text", "")),
+            font_family=safe["font_family"],
+            font_size=safe["font_size"],
+            color=str(raw.get("color", "#000000"))[:32],
+            is_bold=bool(raw.get("is_bold", False)),
+            is_italic=bool(raw.get("is_italic", False)),
+            is_underline=bool(raw.get("is_underline", False)),
+            width=safe["width"],
+            height=safe["height"],
+            image_path=safe["image_path"],
+            algorithm_style=raw.get("algorithm_style") or raw.get("writing_algorithm") or "realistic_hybrid",
+            writing_algorithm=raw.get("writing_algorithm") or raw.get("algorithm_style") or "realistic_hybrid",
+            text_effect=str(raw.get("text_effect", "none"))[:64],
+            writing_hand_type=str(raw.get("writing_hand_type", "right"))[:32],
+            writing_hand_style=str(raw.get("writing_hand_style", "default"))[:32],
+            writing_hand_size=safe["writing_hand_size"],
+            text_align=safe["text_align"]
         )
-        model.sfx_name = data.get("sfx_name", "None")
-        model.sfx_volume = data.get("sfx_volume", 100)
+        model.sfx_name = str(raw.get("sfx_name", "None"))[:64]
+        model.sfx_volume = safe["sfx_volume"]
         
         item = cls(model=model, canvas_workspace=None)
-        item.setPos(data.get("x", 0), data.get("y", 0))
-        item.setScale(data.get("scale", 1.0))
-        item.setRotation(data.get("rotation", 0))
-        item.setOpacity(data.get("opacity", 1.0))
-        item.layer_name = data.get("layer_name", "Text")
-        item.anim_duration = data.get("anim_duration", 2.0)
-        item.anim_delay = data.get("anim_delay", 0.0)
-        item.entrance_mode = data.get("entrance_mode", "draw")
-        item.motion_settings = data.get("motion_settings", {
-            "style": "hand_drag",
-            "direction": "left",
-            "duration": 1.5,
-            "easing": "smooth",
-            "sfx": "none"
-        })
+        item.setPos(safe["x"], safe["y"])
+        item.setScale(safe["scale"])
+        item.setRotation(safe["rotation"])
+        item.setOpacity(safe["opacity"])
+        item.layer_name = str(raw.get("layer_name", "Text"))[:64]
+        item.anim_duration = safe["anim_duration"]
+        item.anim_delay = safe["anim_delay"]
+        item.entrance_mode = safe["entrance_mode"]
+        item.motion_settings = safe_motion
         item._motion_target_pos = QPointF(item.pos().x(), item.pos().y())
         item._motion_target_scale = float(item.scale())
         item._motion_target_rotation = float(item.rotation())

@@ -75,6 +75,15 @@ class AnimatorEngine(QObject):
                         if abs((action['end'] - action['start']) - dur) > 0.01:
                             schedule_dirty = True
                             break
+                        # Invalidate if drawing style / algorithm changed
+                        if action.get('drawing_style') != getattr(it, 'drawing_style', None):
+                            schedule_dirty = True
+                            break
+                        # Invalidate if vector segment count changed
+                        cur_seg_count = len(getattr(it, '_timed_segments', []))
+                        if action.get('segment_count') is not None and action.get('segment_count') != cur_seg_count:
+                            schedule_dirty = True
+                            break
                 if not schedule_dirty:
                     return False # No change
         
@@ -154,6 +163,8 @@ class AnimatorEngine(QObject):
                 pass
             self._items_pending.remove(sender)
         if not self._items_pending:
+            # Recompile schedule with the newly calculated segments and styles
+            self.schedule = self.scheduler.compile(self.queue)
             if getattr(self, '_pending_end_time', None) is not None:
                 self._start_play_range(self._pending_start_time, self._pending_end_time)
             else:
@@ -358,6 +369,9 @@ class AnimatorEngine(QObject):
         """Prepare engine for manual frame-by-frame stepping"""
         self.stop()
         self.is_exporting = True
+        parent_ws = self.parent()
+        if parent_ws is not None and getattr(parent_ws, "motion_overlay", None) is not None:
+            parent_ws.motion_overlay.hide()
         if not self.queue: return False
         
         self.schedule = self.scheduler.compile(self.queue)

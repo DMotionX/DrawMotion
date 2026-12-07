@@ -144,30 +144,33 @@ def _is_rtl_char(c: str) -> bool:
            (0x08A0 <= code <= 0x08FF) or (0xFB50 <= code <= 0xFDFF) or (0xFE70 <= code <= 0xFEFF)
 
 
-def generate_time_map(qimage: QImage, is_rtl: bool, char_map: list = None, algorithm: str = None, return_trajectory: bool = False):
+def generate_time_map(qimage: QImage, is_rtl: bool, char_map: list = None, algorithm: str = None, return_trajectory: bool = False, return_hi_res: bool = False):
     """
     Generates a Time-Map matrix for every pixel using kinematic handwriting algorithms,
-    and optionally returns the sub-pixel smooth skeleton trajectory for pen positioning.
+    and optionally returns the sub-pixel smooth skeleton trajectory for pen positioning
+    and high-precision uint16 reveal map.
     """
     # 1. Extract Mask
     text_mask = qimage_to_mask(qimage)
     orig_h, orig_w = text_mask.shape
 
-    # Fast Mode: Downscale before processing to speed up 25x while preserving high fidelity
+    # Fast Mode: Downscale before processing to speed up while preserving high fidelity
     scale_down_factor = 1.0
-    MAX_DIM = 1200
+    MAX_DIM = 1600
     if orig_w > MAX_DIM or orig_h > MAX_DIM:
         scale_down_factor = min(MAX_DIM / float(orig_w), MAX_DIM / float(orig_h))
         new_w = int(orig_w * scale_down_factor)
         new_h = int(orig_h * scale_down_factor)
-        processing_mask = cv2.resize(text_mask, (new_w, new_h), interpolation=cv2.INTER_NEAREST)
+        processing_mask = cv2.resize(text_mask, (new_w, new_h), interpolation=cv2.INTER_AREA)
     else:
         processing_mask = text_mask
         new_w = orig_w
         new_h = orig_h
     
-    # 2. Binary Thresholding
-    _, binary = cv2.threshold(processing_mask, 1, 255, cv2.THRESH_BINARY)
+    # 2. Balanced Binary Thresholding (avoids inflating faint 1-alpha halos into thick blobs)
+    _, binary = cv2.threshold(processing_mask, 48, 255, cv2.THRESH_BINARY)
+    if not np.any(binary):
+        _, binary = cv2.threshold(processing_mask, 1, 255, cv2.THRESH_BINARY)
     
     # 3. Guo-Hall Thinning (Skeletonization)
     skel = cv2.ximgproc.thinning(binary, thinningType=cv2.ximgproc.THINNING_GUOHALL)
@@ -177,14 +180,21 @@ def generate_time_map(qimage: QImage, is_rtl: bool, char_map: list = None, algor
     seeds = list(zip(x_coords, y_coords))
     
     if not seeds:
-        empty_map = np.zeros_like(text_mask)
+        empty_map = np.zeros_like(text_mask, dtype=np.uint8)
+        empty_u16 = np.zeros_like(text_mask, dtype=np.uint16)
         if return_trajectory:
             from PySide6.QtCore import QPointF
-            return empty_map, [QPointF(orig_w / 2.0, orig_h / 2.0)] * 512
+            traj = [QPointF(orig_w / 2.0, orig_h / 2.0)] * 512
+            if return_hi_res:
+                return empty_map, traj, empty_u16
+            return empty_map, traj
+        if return_hi_res:
+            return empty_map, empty_u16
         return empty_map
         
     # --- New Logic: Use char_map to find the char_idx for each seed ---
     seeds_with_char_idx = []
+    seed_word_ids = None
     
     if char_map and len(char_map) > 0:
         # Check if line_idx is provided in char_map
@@ -336,8 +346,12 @@ def generate_time_map(qimage: QImage, is_rtl: bool, char_map: list = None, algor
         for idx, x, y in seeds_with_char_idx:
             char_seeds_dict.setdefault(idx, []).append((x, y))
 
+        from .kinematics_profile import compute_word_ids_from_sorted_chars
+        word_id_by_char = compute_word_ids_from_sorted_chars(char_map, sorted_chars)
+
         sorted_char_indices = sorted(char_seeds_dict.keys())
         seeds = []
+        seed_word_ids = []
         for c_idx in sorted_char_indices:
             char_pts = char_seeds_dict[c_idx]
             # Determine script direction for topological seed ordering
@@ -346,7 +360,10 @@ def generate_time_map(qimage: QImage, is_rtl: bool, char_map: list = None, algor
                 orig_i = sorted_chars[c_idx]
                 if orig_i < len(char_map):
                     char_is_rtl = _is_rtl_char(char_map[orig_i].get('char', ''))
-            seeds.extend(_topological_sort_seeds(char_pts, is_rtl=char_is_rtl))
+            ordered_char_pts = _topological_sort_seeds(char_pts, is_rtl=char_is_rtl)
+            seeds.extend(ordered_char_pts)
+            w_id = word_id_by_char.get(c_idx, 0)
+            seed_word_ids.extend([w_id] * len(ordered_char_pts))
     else:
         # Fallback if char_map is not available: cluster seeds into visual lines
         from core.drawing_engine.algorithms.base_algorithm import BaseDrawingAlgorithm
@@ -358,10 +375,20 @@ def generate_time_map(qimage: QImage, is_rtl: bool, char_map: list = None, algor
         
     # 7. Apply physics/kinematic writing algorithm to assign time (t in [0.0, 1.0]) for each seed
     from .algorithms import get_writing_algorithm
+    from .kinematics_profile import orchestrate_writing_profile
     algo = get_writing_algorithm(algorithm)
     seed_times = algo.generate_times(seeds, is_rtl=is_rtl)
     if len(seed_times) != len(seeds) or not isinstance(seed_times, np.ndarray):
         seed_times = np.linspace(0.0, 1.0, len(seeds))
+
+    seeds, seed_times = orchestrate_writing_profile(
+        seeds=seeds,
+        base_times=seed_times,
+        algorithm_name=algorithm or getattr(algo, "style", None),
+        binary=binary,
+        word_ids=seed_word_ids,
+        scale_down_factor=scale_down_factor,
+    )
     
     # 8. Seed Mask for Distance Transform
     h, w = binary.shape
@@ -377,27 +404,36 @@ def generate_time_map(qimage: QImage, is_rtl: bool, char_map: list = None, algor
         labelType=cv2.DIST_LABEL_PIXEL
     )
     
-    # 10. Look-Up-Table (LUT) mapping each seed label to quantized timestamp [0..255]
+    # 10. Look-Up-Tables mapping each seed label to timestamps:
+    #     - uint8 [0..254], bg=255 (keeps final ink strokes distinct from background)
+    #     - uint16 [0..65534], bg=65535 (eliminates multi-letter chunking on long paragraphs)
     max_label = int(np.max(labels))
     lut = np.zeros(max_label + 1, dtype=np.uint8)
-    
+    lut_u16 = np.zeros(max_label + 1, dtype=np.uint16)
+
     for i, (x, y) in enumerate(seeds):
         lbl = labels[y, x]
-        lut[lbl] = int(seed_times[i] * 255.0)
-        
-    # 11. Create Time-Map Image
+        t_val = max(0.0, min(1.0, float(seed_times[i])))
+        lut[lbl] = min(254, int(round(t_val * 254.0)))
+        lut_u16[lbl] = min(65534, int(round(t_val * 65534.0)))
+
+    # 11. Create Time-Map Images
     time_map_image = lut[labels]
-    
+    time_map_u16 = lut_u16[labels]
+
     # Clean background pixels
     time_map_image[binary == 0] = 255
-    
-    # Upscale back to original size using INTER_NEAREST to prevent artificial gradient wave smears
+    time_map_u16[binary == 0] = 65535
+
+    # Upscale back to original size using INTER_NEAREST to preserve sharp stroke partitions
     if scale_down_factor != 1.0:
         time_map_image = cv2.resize(time_map_image, (orig_w, orig_h), interpolation=cv2.INTER_NEAREST)
-        
+        time_map_u16 = cv2.resize(time_map_u16, (orig_w, orig_h), interpolation=cv2.INTER_NEAREST)
+
         # Re-apply the original high-res mask to ensure crisp vector edges
         _, orig_binary = cv2.threshold(text_mask, 1, 255, cv2.THRESH_BINARY)
         time_map_image[orig_binary == 0] = 255
+        time_map_u16[orig_binary == 0] = 65535
     
     if return_trajectory:
         from PySide6.QtCore import QPointF
@@ -424,6 +460,10 @@ def generate_time_map(qimage: QImage, is_rtl: bool, char_map: list = None, algor
             tx = float(np.interp(prog, seed_times, seeds_orig_x))
             ty = float(np.interp(prog, seed_times, seeds_orig_y))
             trajectory_points.append(QPointF(tx, ty))
+        if return_hi_res:
+            return time_map_image, trajectory_points, time_map_u16
         return time_map_image, trajectory_points
 
+    if return_hi_res:
+        return time_map_image, time_map_u16
     return time_map_image

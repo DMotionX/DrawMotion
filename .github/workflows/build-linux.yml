@@ -79,12 +79,14 @@ jobs:
             --include-data-dir="assets=assets" \
             --include-data-dir="components/project_hub/qml=components/project_hub/qml" \
             --include-data-dir="components/write_to_image/effects/qml=components/write_to_image/effects/qml" \
+            --include-data-files="CHANGELOG.md=CHANGELOG.md" \
             --nofollow-import-to=scipy \
             --output-dir="dist" \
             --output-filename="DrawMotion" \
             main.py
 
           if [ -d "dist/main.dist" ]; then mv dist/main.dist dist/DrawMotion; elif [ -d "dist/DrawMotion.dist" ]; then mv dist/DrawMotion.dist dist/DrawMotion; fi
+          cp -f CHANGELOG.md dist/DrawMotion/CHANGELOG.md
           chmod +x dist/DrawMotion/DrawMotion
 
       - name: Create Linux Tarball Archive

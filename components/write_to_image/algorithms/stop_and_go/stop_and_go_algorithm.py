@@ -7,6 +7,7 @@ Applies bell-shaped sinusoidal speed curves per stroke with explicit resting pau
 
 import numpy as np
 from ..base_algorithm import BaseWritingAlgorithm
+from ...kinematics_profile.pause_scaler import detect_strokes, apply_proportional_pauses
 
 
 class StopAndGoAlgorithm(BaseWritingAlgorithm):
@@ -35,16 +36,7 @@ class StopAndGoAlgorithm(BaseWritingAlgorithm):
         seeds_arr = np.array(seeds, dtype=float)
 
         # 1. Detect disconnected stroke jumps
-        dists = np.sqrt(np.sum((seeds_arr[1:] - seeds_arr[:-1]) ** 2, axis=1))
-        jump_threshold = 6.0
-        jump_indices = np.where(dists > jump_threshold)[0]
-
-        strokes = []
-        start_idx = 0
-        for j_idx in jump_indices:
-            strokes.append((start_idx, j_idx + 1))
-            start_idx = j_idx + 1
-        strokes.append((start_idx, N))
+        strokes, dists = detect_strokes(seeds_arr, jump_threshold=6.0)
 
         dt_full = np.zeros(N, dtype=float)
 
@@ -54,22 +46,19 @@ class StopAndGoAlgorithm(BaseWritingAlgorithm):
             stroke_pts = seeds_arr[s_start:s_end]
 
             if stroke_len <= 2:
-                dt_full[s_start:s_end] = 0.06
+                dt_full[s_start:s_end] = 0.12
             else:
-                # Sinusoidal velocity profile: slow entry and exit, peak in center
+                # Sinusoidal velocity profile: crisp fast center, deliberate slow endpoints
                 s_norm = np.linspace(0.08, 0.92, stroke_len)
-                v_profile = np.sin(np.pi * s_norm)
-                v_clamped = np.clip(v_profile, 0.25, 1.0)
+                v_profile = 0.35 + 1.05 * np.sin(np.pi * s_norm)
+                v_clamped = np.clip(v_profile, 0.35, 1.40)
 
                 s_step_dists = np.sqrt(np.sum((stroke_pts[1:] - stroke_pts[:-1]) ** 2, axis=1))
                 s_step_dists = np.concatenate(([1.0], s_step_dists))
                 dt_full[s_start:s_end] = s_step_dists / v_clamped
 
-            # Explicit contemplative pause between separate glyphs/words
-            if stroke_idx > 0:
-                jump_dist = dists[s_start - 1]
-                # Definite, visible pause (0.08 time weight + distance travel)
-                dt_full[s_start] += (jump_dist / 14.0) + 0.08
+        # Explicit, scale-invariant motor-planning dwell pauses (~28% of total time)
+        apply_proportional_pauses(dt_full, strokes, dists, pause_budget_ratio=0.28)
 
         # 3. Cumulative integration and normalization
         times = np.cumsum(dt_full)

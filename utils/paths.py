@@ -11,7 +11,14 @@ def is_frozen_build() -> bool:
     if getattr(sys, 'frozen', False):
         return True
 
-    if hasattr(builtins, '__compiled__') or hasattr(sys, '__nuitka_version__') or hasattr(sys, '_nuitka_version'):
+    main_mod = sys.modules.get('__main__')
+    if (
+        '__compiled__' in globals()
+        or hasattr(builtins, '__compiled__')
+        or (main_mod is not None and hasattr(main_mod, '__compiled__'))
+        or hasattr(sys, '__nuitka_version__')
+        or hasattr(sys, '_nuitka_version')
+    ):
         return True
 
     exe_name = os.path.basename(sys.executable).lower()

@@ -4,7 +4,7 @@ Features: Custom vertical tabs for Assets, Scenes, Layers, Music, Uploads.
 """
 from PySide6.QtWidgets import (QFrame, QVBoxLayout, QHBoxLayout, QWidget, QLabel, 
                                QLineEdit, QListWidget, QListWidgetItem, QToolButton, 
-                               QStackedWidget, QPushButton, QSlider, QScrollArea, QGridLayout, QFileDialog)
+                               QStackedWidget, QPushButton, QSlider, QScrollArea, QGridLayout, QFileDialog, QCheckBox)
 from PySide6.QtCore import Qt, QSize, Signal, QUrl, QEvent, Property, QPropertyAnimation, QEasingCurve
 from PySide6.QtGui import QIcon, QPixmap, QPainter, QColor
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput
@@ -161,6 +161,215 @@ class FolderNameDialog(QDialog):
         
     def get_text(self):
         return self.input_field.text().strip()
+
+class FolderSelectionDialog(QDialog):
+    """
+    Searchable, scrollable, and compact folder selector for moving assets in large workspaces.
+    """
+    def __init__(self, parent=None, file_path="", current_folder=""):
+        super().__init__(parent)
+        self.setWindowTitle("Move Asset to Folder")
+        self.setFixedSize(360, 420)
+        self.setWindowFlags(Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.selected_folder = None
+        self.file_path = file_path
+        self.current_folder = current_folder
+        self._drag_pos = None
+        self._init_ui()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._drag_pos = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
+            event.accept()
+        else:
+            super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if event.buttons() == Qt.MouseButton.LeftButton and self._drag_pos is not None:
+            self.move(event.globalPosition().toPoint() - self._drag_pos)
+            event.accept()
+        else:
+            super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        self._drag_pos = None
+        super().mouseReleaseEvent(event)
+
+    def _init_ui(self):
+        main_layout = QVBoxLayout(self)
+        main_layout.setContentsMargins(0, 0, 0, 0)
+
+        container = QFrame()
+        container.setObjectName("FolderSelectionContainer")
+        container.setStyleSheet(f"""
+            QFrame#FolderSelectionContainer {{
+                background-color: {THEME_COLORS['bg_main']};
+                border: 1px solid {THEME_COLORS['primary_green']};
+                border-radius: 8px;
+            }}
+            QLabel {{
+                color: {THEME_COLORS['text_primary']};
+                font-size: 12px;
+            }}
+            QLineEdit {{
+                background-color: {THEME_COLORS['surface']};
+                color: {THEME_COLORS['text_primary']};
+                border: 1px solid rgba(255, 255, 255, 0.1);
+                border-radius: 6px;
+                padding: 6px 10px 6px 8px;
+                font-size: 11.5px;
+            }}
+            QLineEdit QToolButton {{
+                min-width: 16px;
+                max-width: 16px;
+                min-height: 16px;
+                max-height: 16px;
+                padding: 0px;
+                margin: 0px 6px 0px 2px;
+                border: none;
+                background: transparent;
+            }}
+            QLineEdit:focus {{
+                border: 1px solid {THEME_COLORS['primary_green']};
+            }}
+            QListWidget {{
+                background-color: {THEME_COLORS['surface']};
+                color: {THEME_COLORS['text_primary']};
+                border: 1px solid rgba(255, 255, 255, 0.08);
+                border-radius: 6px;
+                padding: 4px;
+                outline: none;
+            }}
+            QListWidget::item {{
+                padding: 7px 10px;
+                border-radius: 4px;
+                font-size: 11.5px;
+            }}
+            QListWidget::item:selected {{
+                background-color: {THEME_COLORS['primary_green']};
+                color: white;
+            }}
+            QListWidget::item:hover:!selected {{
+                background-color: rgba(255, 255, 255, 0.05);
+            }}
+            QPushButton {{
+                padding: 6px 14px;
+                font-weight: bold;
+                font-size: 11px;
+                border-radius: 6px;
+            }}
+        """)
+
+        layout = QVBoxLayout(container)
+        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setSpacing(10)
+
+        filename = os.path.basename(self.file_path) if self.file_path else "Asset"
+        header_lbl = QLabel(f"Move <b style='color: {THEME_COLORS['primary_green']};'>{filename}</b> to:")
+        header_lbl.setTextFormat(Qt.TextFormat.RichText)
+        layout.addWidget(header_lbl)
+
+        self.search_input = QLineEdit()
+        self.search_input.addAction(get_icon("search", "#A6ABA8"), QLineEdit.ActionPosition.LeadingPosition)
+        self.search_input.setTextMargins(6, 0, 0, 0)
+        self.search_input.setPlaceholderText("Search folders...")
+        self.search_input.textChanged.connect(self._filter_folders)
+        layout.addWidget(self.search_input)
+
+        self.folder_list = QListWidget()
+        self.folder_list.setIconSize(QSize(16, 16))
+        self.folder_list.itemDoubleClicked.connect(self._on_item_double_clicked)
+        self.folder_list.itemSelectionChanged.connect(self._on_selection_changed)
+        layout.addWidget(self.folder_list, 1)
+
+        self._populate_folders()
+
+        btn_layout = QHBoxLayout()
+        btn_layout.setSpacing(10)
+
+        self.cancel_btn = QPushButton("Cancel")
+        self.cancel_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.cancel_btn.setStyleSheet(f"""
+            QPushButton {{
+                background-color: rgba(255, 255, 255, 0.08);
+                color: {THEME_COLORS['text_secondary']};
+                border: 1px solid rgba(255, 255, 255, 0.08);
+            }}
+            QPushButton:hover {{
+                background-color: rgba(255, 255, 255, 0.15);
+                color: {THEME_COLORS['text_primary']};
+            }}
+        """)
+        self.cancel_btn.clicked.connect(self.reject)
+        btn_layout.addWidget(self.cancel_btn)
+
+        self.move_btn = QPushButton("Move Here")
+        self.move_btn.setEnabled(False)
+        self.move_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.move_btn.setStyleSheet(f"""
+            QPushButton {{
+                background-color: {THEME_COLORS['primary_green']};
+                color: white;
+                border: none;
+            }}
+            QPushButton:hover {{
+                background-color: #38a366;
+            }}
+            QPushButton:disabled {{
+                background-color: rgba(46, 139, 87, 0.3);
+                color: rgba(255, 255, 255, 0.4);
+            }}
+        """)
+        self.move_btn.clicked.connect(self._on_move_clicked)
+        btn_layout.addWidget(self.move_btn)
+
+        layout.addLayout(btn_layout)
+        main_layout.addWidget(container)
+
+    def _populate_folders(self):
+        user_library_path = os.path.join(get_app_data_dir(), "assets", "library")
+        os.makedirs(user_library_path, exist_ok=True)
+
+        self.folders = ["/ (Root)"]
+        for root, dirs, _ in os.walk(user_library_path):
+            dirs.sort(key=str.lower)
+            for d in dirs:
+                rel_path = os.path.relpath(os.path.join(root, d), user_library_path)
+                self.folders.append(rel_path.replace('\\', '/'))
+
+        folder_icon = get_icon("folder", THEME_COLORS['primary_green'])
+        for f in self.folders:
+            item = QListWidgetItem(folder_icon, f)
+            item.setData(Qt.ItemDataRole.UserRole, f)
+            depth = f.count('/')
+            if depth > 0 and f != "/ (Root)":
+                indent = "   " * depth
+                item.setText(f"{indent}{os.path.basename(f)}")
+                item.setToolTip(f)
+            self.folder_list.addItem(item)
+
+    def _filter_folders(self, text):
+        query = text.strip().lower()
+        for i in range(self.folder_list.count()):
+            item = self.folder_list.item(i)
+            folder_path = str(item.data(Qt.ItemDataRole.UserRole))
+            matches = (query in folder_path.lower()) or (query in item.text().lower())
+            item.setHidden(not matches)
+
+    def _on_selection_changed(self):
+        selected_items = self.folder_list.selectedItems()
+        self.move_btn.setEnabled(len(selected_items) > 0)
+
+    def _on_item_double_clicked(self, item):
+        self.selected_folder = item.data(Qt.ItemDataRole.UserRole)
+        self.accept()
+
+    def _on_move_clicked(self):
+        selected_items = self.folder_list.selectedItems()
+        if selected_items:
+            self.selected_folder = selected_items[0].data(Qt.ItemDataRole.UserRole)
+            self.accept()
 
 class LeftPanel(QFrame):
     add_scene_requested = Signal()
@@ -584,9 +793,9 @@ class LeftPanel(QFrame):
         layout.addLayout(top_bar)
         
         # Upload Button
-        upload_btn = QPushButton("Upload New File")
-        upload_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        upload_btn.setStyleSheet(f"""
+        self.upload_btn = QPushButton("Upload New File")
+        self.upload_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.upload_btn.setStyleSheet(f"""
             QPushButton {{
                 background-color: {THEME_COLORS['orange_action']}; 
                 color: white; 
@@ -600,8 +809,36 @@ class LeftPanel(QFrame):
                 background-color: #F57C00;
             }}
         """)
-        upload_btn.clicked.connect(self._handle_upload)
-        layout.addWidget(upload_btn)
+        self.upload_btn.clicked.connect(self._handle_upload)
+        layout.addWidget(self.upload_btn)
+        
+        # Batch Mode Toggle
+        self.batch_import_toggle = QCheckBox("Import to Library only")
+        self.batch_import_toggle.setToolTip("When checked, select multiple images to import into the library without adding them to the canvas.")
+        self.batch_import_toggle.setStyleSheet(f"""
+            QCheckBox {{
+                color: {THEME_COLORS['text_secondary']};
+                font-size: 11px;
+                padding: 2px 2px;
+            }}
+            QCheckBox:hover {{
+                color: {THEME_COLORS['text_primary']};
+            }}
+            QCheckBox::indicator {{
+                width: 14px;
+                height: 14px;
+                border-radius: 3px;
+                border: 1px solid rgba(255, 255, 255, 0.2);
+                background-color: {THEME_COLORS['surface']};
+            }}
+            QCheckBox::indicator:checked {{
+                background-color: {THEME_COLORS['primary_green']};
+                border: 1px solid {THEME_COLORS['primary_green']};
+            }}
+        """)
+        self.batch_import_toggle.setChecked(False)
+        self.batch_import_toggle.toggled.connect(self._on_batch_toggle_changed)
+        layout.addWidget(self.batch_import_toggle)
         
         # Search Box
         self.asset_search_input = QLineEdit()
@@ -1062,62 +1299,54 @@ class LeftPanel(QFrame):
             except Exception as e:
                 print(f"Error opening folder: {e}")
 
+    def _move_asset_to_folder(self, file_path: str, dest_rel: str):
+        try:
+            user_library_path = os.path.join(get_app_data_dir(), "assets", "library")
+            if dest_rel == "/ (Root)":
+                dest_dir = user_library_path
+            else:
+                dest_dir = os.path.join(user_library_path, dest_rel)
+            os.makedirs(dest_dir, exist_ok=True)
+            
+            filename = os.path.basename(file_path)
+            dest_file = os.path.join(dest_dir, filename)
+            
+            if os.path.exists(dest_file) and os.path.samefile(file_path, dest_file):
+                return
+                
+            # Prevent overwriting, add counter suffix if destination exists
+            counter = 1
+            base, ext = os.path.splitext(filename)
+            while os.path.exists(dest_file):
+                try:
+                    if os.path.samefile(file_path, dest_file):
+                        return
+                except Exception:
+                    pass
+                dest_file = os.path.join(dest_dir, f"{base}_{counter}{ext}")
+                counter += 1
+            
+            shutil.move(file_path, dest_file)
+            self._refresh_assets_grid()
+        except Exception as e:
+            print(f"Error moving file: {e}")
+
     def _show_asset_context_menu(self, btn, pos, file_path):
         from PySide6.QtWidgets import QMenu
         menu = QMenu(self)
-        menu.setStyleSheet("QMenu { background-color: #222A27; color: white; border: 1px solid #2E8B57; } QMenu::item:selected { background-color: #F44336; }")
+        menu.setStyleSheet("QMenu { background-color: #222A27; color: white; border: 1px solid #2E8B57; } QMenu::item:selected { background-color: #2E8B57; }")
         
-        # Move To Submenu
-        move_menu = menu.addMenu("Move to Folder...")
-        move_menu.setStyleSheet("QMenu { background-color: #222A27; color: white; border: 1px solid #2E8B57; } QMenu::item:selected { background-color: #2E8B57; }")
-        
-        user_library_path = os.path.join(get_app_data_dir(), "assets", "library")
-        os.makedirs(user_library_path, exist_ok=True)
-        
-        folders = ["/ (Root)"]
-        for root, dirs, _ in os.walk(user_library_path):
-            for d in dirs:
-                rel_path = os.path.relpath(os.path.join(root, d), user_library_path)
-                folders.append(rel_path.replace('\\', '/'))
-        
-        def make_move_handler(dest_rel):
-            def handler():
-                try:
-                    if dest_rel == "/ (Root)":
-                        dest_dir = user_library_path
-                    else:
-                        dest_dir = os.path.join(user_library_path, dest_rel)
-                    
-                    filename = os.path.basename(file_path)
-                    dest_file = os.path.join(dest_dir, filename)
-                    
-                    if os.path.exists(dest_file) and os.path.samefile(file_path, dest_file):
-                        return
-                        
-                    import shutil
-                    # To prevent overwriting, add suffix if exists
-                    counter = 1
-                    base, ext = os.path.splitext(filename)
-                    while os.path.exists(dest_file):
-                        dest_file = os.path.join(dest_dir, f"{base}_{counter}{ext}")
-                        counter += 1
-                    
-                    shutil.move(file_path, dest_file)
-                    self._refresh_assets_grid()
-                except Exception as e:
-                    print(f"Error moving file: {e}")
-            return handler
-            
-        for f in folders:
-            action = move_menu.addAction(f)
-            action.triggered.connect(make_move_handler(f))
-            
+        move_action = menu.addAction("Move to Folder...")
         menu.addSeparator()
-        
         delete_action = menu.addAction("Delete Asset")
         
         action = menu.exec_(btn.mapToGlobal(pos))
-        if action == delete_action:
+        if action == move_action:
+            cur_folder = getattr(self, 'current_asset_folder', "")
+            dialog = FolderSelectionDialog(self, file_path, cur_folder)
+            if dialog.exec_() == QDialog.Accepted and dialog.selected_folder:
+                self._move_asset_to_folder(file_path, dialog.selected_folder)
+        elif action == delete_action:
             try:
                 if os.path.exists(file_path):
                     os.remove(file_path)
@@ -1333,6 +1562,41 @@ class LeftPanel(QFrame):
             if self._scene_cards:
                 new_row = max(0, row - 1)
                 self._select_scene_card(new_row)
+
+    def reorder_scene_items(self, from_idx: int, to_idx: int):
+        self._ensure_tab_loaded(1)
+        if not hasattr(self, '_scene_cards') or not self._scene_cards:
+            return
+        if not (0 <= from_idx < len(self._scene_cards)) or not (0 <= to_idx < len(self._scene_cards)):
+            return
+        if from_idx == to_idx:
+            return
+
+        # Reorder list items
+        if hasattr(self, 'scenes_list') and self.scenes_list:
+            item = self.scenes_list.takeItem(from_idx)
+            self.scenes_list.insertItem(to_idx, item)
+
+        # Reorder cards in data list
+        card_entry = self._scene_cards.pop(from_idx)
+        self._scene_cards.insert(to_idx, card_entry)
+
+        # Reorder widget in layout
+        _, card = card_entry
+        self._scenes_layout.removeWidget(card)
+        self._scenes_layout.insertWidget(to_idx, card)
+
+        # Re-number all badges and labels
+        for i, (_, c) in enumerate(self._scene_cards):
+            labels = c.findChildren(QLabel)
+            for lbl in labels:
+                txt = lbl.text()
+                if txt.isdigit():
+                    lbl.setText(str(i + 1))
+                elif txt.startswith("Scene "):
+                    lbl.setText(f"Scene {i + 1}")
+
+        self._select_scene_card(to_idx)
 
     def _create_layers_tab(self):
         tab = QWidget()
@@ -1608,38 +1872,75 @@ class LeftPanel(QFrame):
             self.player.setSource(QUrl.fromLocalFile(node.file_path))
             self.player.play()
 
+    def _on_batch_toggle_changed(self, checked: bool):
+        if hasattr(self, 'upload_btn') and self.upload_btn:
+            if checked:
+                self.upload_btn.setText("Import Multiple to Library")
+            else:
+                self.upload_btn.setText("Upload New File")
+
     def _handle_upload(self):
-        file_path, _ = QFileDialog.getOpenFileName(
-            self, "Upload Image", "", "Image Files (*.png *.jpg *.jpeg)"
-        )
-        if file_path:
-            library_path = os.path.join(get_app_data_dir(), "assets", "library")
-            if getattr(self, 'current_asset_folder', ""):
-                library_path = os.path.join(library_path, self.current_asset_folder)
-            os.makedirs(library_path, exist_ok=True)
+        is_batch = getattr(self, 'batch_import_toggle', None) is not None and self.batch_import_toggle.isChecked()
+        
+        if not is_batch:
+            # Default mode: Single image imported to Library and added to Canvas
+            file_path, _ = QFileDialog.getOpenFileName(
+                self, "Upload Image", "", "Image Files (*.png *.jpg *.jpeg *.svg *.webp)"
+            )
+            if not file_path:
+                return
+            selected_files = [file_path]
+        else:
+            # Batch mode: Multiple images imported to Library only
+            selected_files, _ = QFileDialog.getOpenFileNames(
+                self, "Import Images to Library", "", "Image Files (*.png *.jpg *.jpeg *.svg *.webp)"
+            )
+            if not selected_files:
+                return
+
+        library_path = os.path.join(get_app_data_dir(), "assets", "library")
+        if getattr(self, 'current_asset_folder', ""):
+            library_path = os.path.join(library_path, self.current_asset_folder)
+        os.makedirs(library_path, exist_ok=True)
+
+        last_dest_path = None
+        for file_path in selected_files:
             filename = os.path.basename(file_path)
             dest_path = os.path.join(library_path, filename)
             
             # Avoid copying if it's the exact same file path
             is_same_file = False
             if os.path.exists(dest_path):
-                is_same_file = os.path.samefile(file_path, dest_path)
+                try:
+                    is_same_file = os.path.samefile(file_path, dest_path)
+                except Exception:
+                    is_same_file = False
             
             if not is_same_file:
                 # Ensure filename is unique if it exists
                 base, ext = os.path.splitext(filename)
                 counter = 1
-                while os.path.exists(dest_path) and not os.path.samefile(file_path, dest_path):
+                while os.path.exists(dest_path):
+                    try:
+                        if os.path.samefile(file_path, dest_path):
+                            break
+                    except Exception:
+                        pass
                     dest_path = os.path.join(library_path, f"{base}_{counter}{ext}")
                     counter += 1
                 
                 # Check again in case it matched an existing file during the loop
-                if not os.path.exists(dest_path) or not os.path.samefile(file_path, dest_path):
+                if not os.path.exists(dest_path):
                     shutil.copy2(file_path, dest_path)
             
-            # Refresh grid and emit signal so workspace uses the new file
-            self._refresh_assets_grid()
-            self.image_uploaded.emit(dest_path)
+            last_dest_path = dest_path
+
+        # Refresh grid
+        self._refresh_assets_grid()
+
+        # Emit signal to add to canvas ONLY in single-file default mode
+        if not is_batch and last_dest_path:
+            self.image_uploaded.emit(last_dest_path)
 
     def _open_voice_recorder(self):
         from core.voice_recorder.manager import VoiceRecorderManager

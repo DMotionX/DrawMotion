@@ -6,6 +6,12 @@ and stroke segmentation for authentic human handwriting dynamics.
 
 import numpy as np
 from ..base_algorithm import BaseWritingAlgorithm
+from ...kinematics_profile.pause_scaler import (
+    detect_strokes,
+    compute_chord_curvature,
+    lognormal_asymmetric_envelope,
+    apply_proportional_pauses,
+)
 
 
 def _gaussian_smooth_1d(arr: np.ndarray, sigma: float = 1.8) -> np.ndarray:
@@ -49,19 +55,9 @@ class RealisticHybridAlgorithm(BaseWritingAlgorithm):
         seeds_arr = np.array(seeds, dtype=float)
 
         # 1. Detect stroke boundaries based on spatial jump distance (airborne pen lifts)
-        dists = np.sqrt(np.sum((seeds_arr[1:] - seeds_arr[:-1]) ** 2, axis=1))
-        jump_threshold = 8.0  # Pixels in skeleton space
-        jump_indices = np.where(dists > jump_threshold)[0]
+        strokes, dists = detect_strokes(seeds_arr, jump_threshold=8.0)
 
-        # Partition seeds into discrete strokes
-        strokes = []
-        start_idx = 0
-        for j_idx in jump_indices:
-            strokes.append((start_idx, j_idx + 1))
-            start_idx = j_idx + 1
-        strokes.append((start_idx, N))
-
-        # 2. Compute time increments (dt) for each point
+        # 2. Compute time increments (dt) combining 2/3 Power Law + Plamondon Sigma-Lognormal
         dt_full = np.zeros(N, dtype=float)
 
         for stroke_idx, (s_start, s_end) in enumerate(strokes):
@@ -70,47 +66,26 @@ class RealisticHybridAlgorithm(BaseWritingAlgorithm):
 
             if stroke_len <= 2:
                 # Isolated dot or micro-accent (Tashkeel / Nuqat)
-                dt_full[s_start:s_end] = 0.05
+                dt_full[s_start:s_end] = 0.08
             else:
-                # Continuous stroke: Gaussian smoothing on spatial coordinates suppresses discrete raster staircase noise
-                smoothed_x = _gaussian_smooth_1d(stroke_pts[:, 0], sigma=1.8)
-                smoothed_y = _gaussian_smooth_1d(stroke_pts[:, 1], sigma=1.8)
-
-                # Spatial velocity and acceleration vectors
-                dx = np.gradient(smoothed_x)
-                dy = np.gradient(smoothed_y)
-                ddx = np.gradient(dx)
-                ddy = np.gradient(dy)
-
-                # Spatial curvature Kappa
-                speed_sq = dx ** 2 + dy ** 2
-                speed_sq[speed_sq < 1e-4] = 1e-4
-                kappa = np.abs(dx * ddy - dy * ddx) / (speed_sq ** 1.5)
-                kappa_clamped = np.clip(kappa, 0.02, 3.5)
-
+                kappa = compute_chord_curvature(stroke_pts, chord_window=4)
                 # Two-Thirds Power Law: V ~ kappa^(-1/3)
-                v_curv = kappa_clamped ** (-1.0 / 3.0)
+                v_curv = np.clip(kappa ** (-1.0 / 3.0), 0.35, 3.4)
 
-                # Minimum-Jerk bell curve envelope across normalized stroke progress u in [0, 1]
-                u = np.linspace(0.0, 1.0, stroke_len)
-                v_jerk = 0.60 + 0.40 * (16.0 * (u ** 2) * ((1.0 - u) ** 2))
+                # Plamondon (1995) asymmetric Sigma-Lognormal velocity envelope
+                v_sigma = lognormal_asymmetric_envelope(stroke_len, peak_pos=0.36, min_floor=0.45)
 
-                # Combined physical speed with low-pass damping to eliminate acceleration oscillations
-                v_raw = np.clip(v_curv * v_jerk, 0.4, 2.5)
-                v_total = _gaussian_smooth_1d(v_raw, sigma=1.2)
-                v_total = np.clip(v_total, 0.4, 2.5)
+                v_raw = np.clip(v_curv * v_sigma, 0.35, 3.2)
+                v_total = _gaussian_smooth_1d(v_raw, sigma=1.0)
+                v_total = np.clip(v_total, 0.35, 3.2)
 
                 # Segment distances along the stroke
                 s_dists = np.sqrt(np.sum((stroke_pts[1:] - stroke_pts[:-1]) ** 2, axis=1))
                 s_dists = np.concatenate(([1.0], s_dists))
-
                 dt_full[s_start:s_end] = s_dists / v_total
 
-            # For the point right after a jump, add ballistic transition penalty
-            if stroke_idx > 0:
-                jump_dist = dists[s_start - 1]
-                # High-speed ballistic travel time + subtle micro-pause (settle)
-                dt_full[s_start] += (jump_dist / 15.0) + 0.04
+        # Subtle silky natural breathing (~5.5%, never stalling/freezing the hand)
+        apply_proportional_pauses(dt_full, strokes, dists, pause_budget_ratio=0.055)
 
         # 3. Cumulative integration and normalization to [0.0, 1.0]
         times = np.cumsum(dt_full)
