@@ -4,7 +4,7 @@
 ### The Open-Source Vector Animation & Whiteboard Studio Powered by Python & Qt
 
 [![Microsoft Store](https://img.shields.io/badge/Microsoft%20Store-Available%20Now-0078D4?style=for-the-badge&logo=microsoft-store&logoColor=white)](https://apps.microsoft.com/detail/9NMVGFL73RH4)
-[![Latest Release](https://img.shields.io/badge/Release-v1.8.1-2ea44f?style=for-the-badge&logo=github)](https://github.com/DMotionX/DrawMotion/releases)
+[![Latest Release](https://img.shields.io/badge/Release-v1.8.2-2ea44f?style=for-the-badge&logo=github)](https://github.com/DMotionX/DrawMotion/releases)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg?style=for-the-badge)](LICENSE)
 
 <br/>

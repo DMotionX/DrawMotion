@@ -4,6 +4,38 @@ All notable changes to this project are documented in this file.
 
 This project adheres to Semantic Versioning (`MAJOR.MINOR.PATCH`).
 
+## [1.8.2] - 2026-12-08
+
+### Automatic Data Recovery & Non-Destructive Production Migration + Full v1.8.x Studio Upgrade
+
+This patch release resolves the issue where projects and asset library folders created in `v1.7.10 – v1.7.14` were hidden after upgrading to `v1.8.0`/`v1.8.1`, while preserving every engine, packaging, security, and workflow feature from the `v1.8` series.
+
+#### Automatic User Data Recovery & Storage Safety (`v1.8.2` Fix)
+* **Non-Destructive Legacy Data Migration (`core/migration.py`):**
+  - Prior installed versions (`v1.7.10 – v1.7.14`) inadvertently wrote user data into the un-frozen data folder due to Nuitka's `sys.executable` detection behavior, so fixing production isolation in `v1.8.0`/`v1.8.1` left previously saved projects, custom library folders, and preferences in the prior folder.
+  - Added a strict copy-only, one-time migration hook on Production startup (`migrate_legacy_production_data()`) that automatically recovers missing `.wip` projects, `assets/library` folders, `settings.json` preferences and rewritten `recent_files` paths, plus empty `local_db.sqlite` upload/audio records—without ever deleting source files, overwriting newer `v1.8.1` work, or affecting Development (`python main.py`) mode.
+
+#### Linux Packaging & Cross-Platform Build Reliability (`v1.8.1`)
+* **Verified Unified Packaging:** Includes the `Nuitka 4.1.3` static FFmpeg `ldd` fix, stray PySide6 `.cpp.o` cleanup, explicit `qml` Qt plugin bundling, runtime `ffmpeg -version` verification, and clean `.AppImage`, `.deb`, and `.tar.gz` generation alongside Windows Setup and Microsoft Store MSIX.
+
+#### Handwriting Engine, Crisp Rendering & Hand Dynamics (`Write-to-Image`)
+* **Unified Kinematics Resolver & Instant Preview (`kinematics_profile`):** Resolved algorithm shadowing between `writing_algorithm` and `algorithm_style` via `resolve_writing_algorithm()`, adding lightweight `regenerate_time_map()` recalculation on style switches in the Inspector without regenerating cached PNG assets.
+* **Refined Stutter-Free Handwriting Profiles:** Calibrated stroke cadence and word-boundary timing (`pause_scaler.py` and `stroke_orchestrator.py`) around **Natural Human (Two-Pass Calligraphy Flow)** and **Steady Academic (Smooth Unbroken Glide)**.
+* **Crisp 60 FPS Display Pyramid & 16-Bit Progressive Reveal (`render_quality`):** Upgraded timing maps to `uint16` (`65,534` steps), added `TextDisplayPyramid` (`2.5x` / `5.0x` `cv2.INTER_AREA` downsampling with 1px halo dilation), enabled `SmoothTransformation` on `WritingHandItem`, and set `BASE_RENDER_WIDTH` to `900px`.
+* **Ergonomic Hand Physics (`hand_dynamics`):** Added EMA-damped `WristTiltController` (`±5.5°`) and `AirborneLiftController` with immediate zero-drift reset and `writing_hand_dynamics` toggle.
+
+#### Physics-Driven Motion Graphics Engine & Visual Trajectory Guides
+* **Harmonic Damped Spring Physics (`core/motion_engine/spring_physics/`):** Exact boundary-normalized `damped_spring_ease` wired as **Damped Spring (Physics)** (`spring`).
+* **Inertia Tilt & Directional Hand Retreat:** Velocity-coupled rotational inertia (`inertia_tilt.py`) across `hand_drag`, `hand_push`, `slide`, and `arc_glide` with `0.0°` settle (`Zero-Drift`) and entry-aware exit trajectories (`retreat_vector.py`).
+* **Modular Preset System (`core/motion_engine/presets/`):** **Spring & Snap**, **Pendulum Swing**, and **Kinetic Soft Float**.
+* **Isolated Canvas Motion Trajectory Overlay (`components/canvas/motion_overlay/`):** `MotionTrajectoryOverlay` live selection guides that auto-hide during playback and video export.
+
+#### Security Hardening, Studio Workflow & Automated Verification
+* **Engine Payload Sanitizer (`core/security_engine/engine_guards/`):** Path traversal/null-byte isolation, `8192×8192` QImage memory ceiling, `NaN`/`Inf` numeric sanitization, and `AnimatedStrokeItem.paint()` `QRectF` export fix.
+* **Studio Workflow:** Drag-and-drop scene reordering, cross-scene clipboard paste/duplicate, asset library folders, and real-time drawing style updates.
+
+---
+
 ## [1.8.1] - 2026-12-08
 
 ### Unified Cross-Platform Release (Windows, Microsoft Store & Linux Packaging Fix) + Full v1.8.0 Studio Upgrade

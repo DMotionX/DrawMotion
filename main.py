@@ -945,6 +945,17 @@ if __name__ == "__main__":
     StartupLifecycleTracker.trace("MUTEX_ACQUIRED", f"Mutex '{mutex_name}' acquired successfully.")
     # ────────────────────────────────────────────────────────────────────────
 
+    # ── 2b. Non-Destructive One-Time Production Data Migration ──────────────
+    try:
+        from core.migration import migrate_legacy_production_data
+        _mig = migrate_legacy_production_data()
+        StartupLifecycleTracker.trace(
+            "DATA_MIGRATION",
+            f"status={_mig.get('status')} copied={_mig.get('copied_files', 0)} db_rows={_mig.get('db_rows_migrated', 0)} warnings={len(_mig.get('warnings', []))}",
+        )
+    except Exception as _mig_err:
+        StartupLifecycleTracker.trace("DATA_MIGRATION_WARN", str(_mig_err))
+
     # ── Windows Taskbar Fix ─────────────────────────────────────────────────
     try:
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
