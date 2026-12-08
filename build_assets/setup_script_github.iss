@@ -1,7 +1,7 @@
 [Setup]
 SourceDir=..
 AppName=DrawMotion
-AppVersion=1.8.2
+AppVersion=1.8.3
 AppPublisher=DrawMotion Team (Mohamed Fadl)
 AppPublisherURL=https://github.com/DMotionX/DrawMotion
 AppSupportURL=https://drawmotion-web.vercel.app/

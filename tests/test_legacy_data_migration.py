@@ -6,6 +6,7 @@ import sqlite3
 
 from core.migration import (
     MIGRATION_MARKER_FILENAME,
+    _table_row_count,
     migrate_legacy_production_data,
 )
 
@@ -204,3 +205,13 @@ def test_migration_fail_safe_on_corrupted_legacy_files(tmp_path):
 
     assert result["status"] == "completed"
     assert (prod / MIGRATION_MARKER_FILENAME).is_file()
+
+
+def test_table_row_count_rejects_unlisted_tables():
+    import pytest
+
+    with sqlite3.connect(":memory:") as conn:
+        assert _table_row_count(conn, "uploads") == 0
+        assert _table_row_count(conn, "scene_audio") == 0
+        with pytest.raises(ValueError, match="Unsupported SQLite table name"):
+            _table_row_count(conn, "sqlite_master; DROP TABLE uploads")

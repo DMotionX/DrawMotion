@@ -233,13 +233,23 @@ def _migrate_settings_json(
             stats["warnings"].append(f"settings write failed: {exc}")
 
 
+_TABLE_COUNT_QUERIES = {
+    "uploads": "SELECT COUNT(*) FROM uploads",
+    "scene_audio": "SELECT COUNT(*) FROM scene_audio",
+}
+
+
 def _table_row_count(conn: sqlite3.Connection, table_name: str) -> int:
+    query = _TABLE_COUNT_QUERIES.get(table_name)
+    if query is None:
+        raise ValueError(f"Unsupported SQLite table name: {table_name!r}")
+
     cur = conn.execute(
         "SELECT name FROM sqlite_master WHERE type='table' AND name=?", (table_name,)
     )
     if cur.fetchone() is None:
         return 0
-    return int(conn.execute(f"SELECT COUNT(*) FROM {table_name}").fetchone()[0])
+    return int(conn.execute(query).fetchone()[0])
 
 
 def _ensure_sqlite_schema(conn: sqlite3.Connection) -> None:

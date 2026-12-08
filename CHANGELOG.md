@@ -4,6 +4,29 @@ All notable changes to this project are documented in this file.
 
 This project adheres to Semantic Versioning (`MAJOR.MINOR.PATCH`).
 
+## [1.8.3] - 2026-12-08
+
+### Security-Verified Automatic Data Recovery & Unified Cross-Platform Release
+
+`v1.8.3` hardens the legacy migration helper to pass static security auditing (`Bandit B608` SQL allowlist enforcement) while delivering automatic, non-destructive user data recovery and every `v1.8` studio upgrade across Windows, Microsoft Store, and Linux.
+
+#### Security Audit Hardening (`v1.8.3`)
+* **Static SQL Query Allowlist (`core/migration.py`):** Replaced dynamic f-string table counting in `_table_row_count()` with a strict static query lookup dictionary (`_TABLE_COUNT_QUERIES`) for `uploads` and `scene_audio`, rejecting any unlisted identifier with `ValueError` and resolving Bandit `B608` (`CWE-89`) with zero `#nosec` exclusions.
+
+#### Automatic User Data Recovery & Storage Safety (`v1.8.2` Fix)
+* **Non-Destructive Legacy Data Migration (`core/migration.py`):**
+  - Safely recovers missing `.wip` projects, custom `assets/library` folders, `settings.json` preferences and rewritten `recent_files` paths, plus empty `local_db.sqlite` upload/audio records from prior installs on Production startup—without deleting source files, overwriting existing work, or affecting Development (`python main.py`) mode.
+
+#### Linux Packaging & Cross-Platform Build Reliability (`v1.8.1`)
+* **Verified Unified Packaging:** Pins `Nuitka 4.1.3` on Linux CI for static FFmpeg compatibility, strips stray PySide6 `.cpp.o` artifacts before bundling, bundles `qml` Qt plugins explicitly, verifies runtime `ffmpeg -version`, and builds `.AppImage`, `.deb`, and `.tar.gz` alongside Windows Setup and MS Store MSIX.
+
+#### Handwriting Engine, Motion Physics & Security Guardrails (`v1.8.0`)
+* **Handwriting Engine & 60 FPS Display Pyramid:** Unified `Natural Human` and `Steady Academic` profiles, `uint16` progressive reveal (`65,534` steps), `TextDisplayPyramid` (`2.5x`/`5.0x` `cv2.INTER_AREA`), `SmoothTransformation`, and damped `WristTiltController` / `AirborneLiftController`.
+* **Physics-Driven Motion Graphics:** `Damped Spring (Physics)` (`spring`), velocity-coupled rotational inertia (`inertia_tilt.py`), directional retreat trajectories, `Spring & Snap` / `Pendulum Swing` / `Kinetic Soft Float` presets, and isolated `MotionTrajectoryOverlay`.
+* **Security & Studio Workflow:** `8192×8192` QImage memory guards, cache path confinement, `NaN`/`Inf` payload sanitization, drag-and-drop scene reordering, cross-scene clipboard duplication, and asset library folders.
+
+---
+
 ## [1.8.2] - 2026-12-08
 
 ### Automatic Data Recovery & Non-Destructive Production Migration + Full v1.8.x Studio Upgrade

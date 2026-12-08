@@ -81,6 +81,7 @@ def test_update_settings_shows_current_version_notes_and_modern_fallback(qtbot, 
     assert "## [1.7.14]" not in live_info["changelog"]
     assert "## [1.8.0]" not in live_info["changelog"]
     assert "## [1.8.1]" not in live_info["changelog"]
+    assert "## [1.8.2]" not in live_info["changelog"]
     assert "Spring & Snap" in live_info["changelog"]
     assert "Automatic User Data Recovery" in live_info["changelog"]
 
