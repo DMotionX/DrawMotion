@@ -386,6 +386,9 @@ class InspectorPanel(QFrame):
         self.motion_style_cb.addItem("3D Flip Card", "flip_3d")
         self.motion_style_cb.addItem("Cinematic Zoom", "cinematic_zoom")
         self.motion_style_cb.addItem("Arc Glide", "arc_glide")
+        self.motion_style_cb.addItem("Spring & Snap", "spring_snap")
+        self.motion_style_cb.addItem("Pendulum Swing", "pendulum_swing")
+        self.motion_style_cb.addItem("Kinetic Soft Float", "kinetic_float")
         self.motion_style_cb.currentIndexChanged.connect(self._apply_motion_settings)
         motion_layout.addWidget(self.motion_style_cb)
         
@@ -408,6 +411,7 @@ class InspectorPanel(QFrame):
         self.motion_easing_cb.addItem("Smooth (Hermite)", "smooth")
         self.motion_easing_cb.addItem("Back (Overshoot)", "back")
         self.motion_easing_cb.addItem("Bounce (Physical)", "bounce")
+        self.motion_easing_cb.addItem("Damped Spring (Physics)", "spring")
         self.motion_easing_cb.addItem("Elastic (Spring)", "elastic")
         self.motion_easing_cb.addItem("Exponential", "exponential")
         self.motion_easing_cb.addItem("Linear", "linear")
@@ -546,13 +550,19 @@ class InspectorPanel(QFrame):
         self.algo_combo = QComboBox()
         
         self.algo_map = {
-            "Steady": "linear",
-            "Smooth": "minimum_jerk",
-            "Natural Human": "two_thirds_power_law",
-            "Stop & Go": "stop_and_go",
-            "Organic Sketch": "ou_noise"
+            "Natural Human": "realistic_hybrid",
+            "Steady Academic": "minimum_jerk",
         }
-        self.algo_reverse_map = {v: k for k, v in self.algo_map.items()}
+        # Preserve backward-compatible display mapping for all legacy algorithm IDs
+        self.algo_reverse_map = {
+            "realistic_hybrid": "Natural Human",
+            "two_thirds_power_law": "Natural Human",
+            "ou_noise": "Natural Human",
+            "minimum_jerk": "Steady Academic",
+            "linear": "Steady Academic",
+            "expressive_staccato": "Steady Academic",
+            "stop_and_go": "Steady Academic",
+        }
         
         self.algo_combo.addItems(list(self.algo_map.keys()))
         self.algo_combo.currentTextChanged.connect(self._apply_algorithm_style)
@@ -862,9 +872,10 @@ class InspectorPanel(QFrame):
             self.drawing_direction_cb.setEnabled(False)
             
         # Update Physics Algorithm Settings
-        if hasattr(item, 'model') and hasattr(item.model, 'algorithm_style'):
-            internal_id = item.model.algorithm_style
-            friendly_name = getattr(self, 'algo_reverse_map', {}).get(internal_id, "Steady")
+        if hasattr(item, 'model') and (hasattr(item.model, 'algorithm_style') or hasattr(item.model, 'writing_algorithm')):
+            from components.write_to_image.kinematics_profile import resolve_writing_algorithm
+            internal_id = resolve_writing_algorithm(item.model)
+            friendly_name = getattr(self, 'algo_reverse_map', {}).get(internal_id, "Natural Human")
             self.algo_combo.setCurrentText(friendly_name)
             self.algo_combo.setEnabled(True)
         else:
@@ -921,7 +932,7 @@ class InspectorPanel(QFrame):
             slider_val = int(round(m_dur * 10))
             self.motion_dur_slider.setValue(max(5, min(40, slider_val)))
             self.motion_dur_lbl.setText(f"{m_dur:.1f}s")
-            self.motion_dir_cb.setEnabled(m_style not in ("elastic_pop", "flip_3d", "gravity_drop"))
+            self._update_motion_dir_enabled(m_style)
 
         # Unblock combo signals
         self.entrance_mode_cb.blockSignals(False)
@@ -954,7 +965,7 @@ class InspectorPanel(QFrame):
                 self.library_engine_container.hide()
             self.motion_engine_container.show()
             style = self.motion_style_cb.currentData() or "hand_drag"
-            self.motion_dir_cb.setEnabled(style not in ("elastic_pop", "flip_3d", "gravity_drop"))
+            self._update_motion_dir_enabled(style)
         else:
             self.drawing_engine_container.show()
             if hasattr(self, 'library_engine_container'):
@@ -962,6 +973,13 @@ class InspectorPanel(QFrame):
             self.motion_engine_container.hide()
             
         self.item_modified.emit()
+        if getattr(self, "workspace", None) and hasattr(self.workspace, "refresh_motion_overlay"):
+            self.workspace.refresh_motion_overlay()
+
+    def _update_motion_dir_enabled(self, style: str):
+        """Enables directional selection for all directional motion styles."""
+        non_directional = ("elastic_pop", "flip_3d", "gravity_drop")
+        self.motion_dir_cb.setEnabled(style not in non_directional)
 
     def _apply_motion_settings(self, *args):
         if not self.current_item: return
@@ -972,7 +990,7 @@ class InspectorPanel(QFrame):
         dur_sec = round(self.motion_dur_slider.value() / 10.0, 1)
         self.motion_dur_lbl.setText(f"{dur_sec}s")
         
-        self.motion_dir_cb.setEnabled(style not in ("elastic_pop", "flip_3d", "gravity_drop"))
+        self._update_motion_dir_enabled(style)
         
         self.current_item.motion_settings = {
             "style": style,
@@ -982,6 +1000,8 @@ class InspectorPanel(QFrame):
             "sfx": sfx
         }
         self.item_modified.emit()
+        if getattr(self, "workspace", None) and hasattr(self.workspace, "refresh_motion_overlay"):
+            self.workspace.refresh_motion_overlay()
 
     def _test_motion_preview(self):
         if not self.current_item:
@@ -1041,11 +1061,14 @@ class InspectorPanel(QFrame):
         if not self.current_item or not hasattr(self.current_item, 'model'): return
         
         # Translate from UI friendly name to internal ID
-        internal_id = getattr(self, 'algo_map', {}).get(text, "linear")
+        internal_id = getattr(self, 'algo_map', {}).get(text, "realistic_hybrid")
         
-        if hasattr(self.current_item.model, 'algorithm_style'):
-            self.current_item.model.algorithm_style = internal_id
-            if hasattr(self.current_item, 'update_text_properties'):
+        if hasattr(self.current_item.model, 'algorithm_style') or hasattr(self.current_item.model, 'writing_algorithm'):
+            from components.write_to_image.kinematics_profile import sync_writing_algorithm
+            sync_writing_algorithm(self.current_item.model, internal_id)
+            if hasattr(self.current_item, 'regenerate_time_map'):
+                self.current_item.regenerate_time_map()
+            elif hasattr(self.current_item, 'update_text_properties'):
                 self.current_item.update_text_properties()
             self.item_modified.emit()
 

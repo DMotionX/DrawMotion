@@ -170,8 +170,8 @@ class DrawingSettings(SettingsSection):
         # 4. Handwriting Kinematics Dynamics
         self.writing_algo_combo = QComboBox()
         algo_options = [
-            ("Realistic Hybrid (Two-Thirds + Min-Jerk)", "realistic_hybrid"),
-            ("Minimum-Jerk Velocity Envelope", "minimum_jerk"),
+            ("Natural Human (Two-Pass Calligraphy Flow)", "realistic_hybrid"),
+            ("Steady Academic (Smooth Unbroken Glide)", "minimum_jerk"),
             ("Two-Thirds Power Law Curvature", "two_thirds_power_law"),
             ("Linear Uniform Timing", "linear"),
         ]

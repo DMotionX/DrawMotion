@@ -168,6 +168,12 @@ class CustomGraphicsView(QGraphicsView):
         self._context_item = item
         self._context_artboard = target_artboard
 
+        # Focus on the clicked artboard if clicking on another scene
+        if target_artboard and hasattr(self.workspace, 'artboards') and target_artboard in self.workspace.artboards:
+            target_idx = self.workspace.artboards.index(target_artboard)
+            if hasattr(self.workspace, 'current_scene_index') and self.workspace.current_scene_index != target_idx:
+                self.workspace.focus_on_artboard(target_idx)
+
         if item and item != target_artboard:
             # We clicked on an actual item
             if type(item).__name__ == "AnimatedImageItem":
@@ -194,7 +200,7 @@ class CustomGraphicsView(QGraphicsView):
             menu.addSeparator()
             
         act_paste = QAction("Paste", self)
-        act_paste.triggered.connect(self.workspace.clipboard.paste)
+        act_paste.triggered.connect(self._on_context_paste)
         if not self.workspace.clipboard.has_content():
             act_paste.setEnabled(False)
         menu.addAction(act_paste)
@@ -262,7 +268,12 @@ class CustomGraphicsView(QGraphicsView):
 
     def _on_context_duplicate(self):
         if hasattr(self, '_context_item') and self._context_item:
-            self.workspace.clipboard.duplicate(self._context_item)
+            target_board = getattr(self, '_context_artboard', None)
+            self.workspace.clipboard.duplicate(self._context_item, target_board=target_board)
+
+    def _on_context_paste(self):
+        target_board = getattr(self, '_context_artboard', None)
+        self.workspace.clipboard.paste(target_board=target_board)
 
     def _on_context_ratio_triggered(self):
         act = self.sender()

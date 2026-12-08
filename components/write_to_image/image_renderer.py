@@ -4,6 +4,11 @@ import json
 from PySide6.QtGui import QPainter, QFont, QColor, QImage, QTextLayout, QTextLine, QTextOption, QFontMetrics
 from PySide6.QtCore import Qt, QRect, QRectF, QPointF
 from utils.paths import get_app_data_dir
+from core.security_engine.engine_guards import (
+    build_safe_cache_paths,
+    clamp_engine_params,
+    clamp_text_image_dimensions,
+)
 
 
 def _check_if_rtl(text: str) -> bool:
@@ -24,8 +29,17 @@ def render_text_to_image(text: str, font_family: str, font_size: int, color: str
 
     Returns the file path to the saved PNG.
     """
-    if not text.strip():
+    if not isinstance(text, str) or not text.strip():
         return ""
+
+    safe_params = clamp_engine_params({
+        "font_family": font_family,
+        "font_size": font_size,
+        "text_align": text_align,
+    })
+    font_family = safe_params["font_family"]
+    font_size = safe_params["font_size"]
+    text_align = safe_params["text_align"]
 
     scale_factor = 5.0
     # Convert point size to pixels (approx 1.333 on standard 96 DPI Windows) and then scale up
@@ -110,8 +124,9 @@ def render_text_to_image(text: str, font_family: str, font_size: int, color: str
         layout.endLayout()
         all_layout_data.append((layout, p_lines, p))
 
-    width = int(content_w + margin * 2)
-    height = int(y_cursor + margin)
+    raw_width = max(1, int(content_w + margin * 2))
+    raw_height = max(1, int(y_cursor + margin))
+    width, height = clamp_text_image_dimensions(raw_width, raw_height)
 
     # ── Draw the high-res PNG using the unified layout ─────────────────────────
     img = QImage(width, height, QImage.Format.Format_ARGB32_Premultiplied)
@@ -121,6 +136,8 @@ def render_text_to_image(text: str, font_family: str, font_size: int, color: str
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
     painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
     painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+    if width < raw_width or height < raw_height:
+        painter.scale(width / float(raw_width), height / float(raw_height))
     painter.setFont(font)
     painter.setPen(QColor(color))
 
@@ -128,10 +145,10 @@ def render_text_to_image(text: str, font_family: str, font_size: int, color: str
         layout.draw(painter, QPointF(0, 0))
     painter.end()
     
-    # Save base PNG for animation mask calculation
+    # Save base PNG for animation mask calculation inside confined cache directory
     save_dir = os.path.join(get_app_data_dir(), "assets", "write_to_image")
     os.makedirs(save_dir, exist_ok=True)
-    base_file_path = os.path.join(save_dir, f"text_{id_str}.png")
+    base_file_path, display_file_path, map_path = build_safe_cache_paths(save_dir, id_str)
     img.save(base_file_path, "PNG")
 
     # Save display PNG with effects applied
@@ -143,12 +160,10 @@ def render_text_to_image(text: str, font_family: str, font_size: int, color: str
         except ImportError:
             pass
 
-    display_file_path = os.path.join(save_dir, f"text_{id_str}_display.png")
     display_img.save(display_file_path, "PNG")
 
     # Build and save char map from the exact same layout lines
     char_map = _extract_char_map_from_paragraphs(all_layout_data)
-    map_path = os.path.join(save_dir, f"text_{id_str}_charmap.json")
     with open(map_path, "w", encoding="utf-8") as f:
         json.dump(char_map, f, ensure_ascii=False)
 

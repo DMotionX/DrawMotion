@@ -11,6 +11,7 @@ from .two_thirds_power_law.power_law_algorithm import TwoThirdsPowerLawAlgorithm
 from .stop_and_go.stop_and_go_algorithm import StopAndGoAlgorithm
 from .ou_noise.ou_noise_algorithm import OrnsteinUhlenbeckNoiseAlgorithm
 from .linear_interpolation.linear_algorithm import LinearInterpolationAlgorithm
+from .expressive_staccato import ExpressiveStaccatoAlgorithm
 from core.settings_manager import SettingsManager
 
 ALGORITHM_REGISTRY: Dict[str, Type[BaseWritingAlgorithm]] = {
@@ -20,6 +21,7 @@ ALGORITHM_REGISTRY: Dict[str, Type[BaseWritingAlgorithm]] = {
     "stop_and_go": StopAndGoAlgorithm,
     "ou_noise": OrnsteinUhlenbeckNoiseAlgorithm,
     "linear": LinearInterpolationAlgorithm,
+    "expressive_staccato": ExpressiveStaccatoAlgorithm,
 }
 
 DEFAULT_ALGORITHM = "realistic_hybrid"
@@ -36,14 +38,16 @@ def get_writing_algorithm(name: str = None) -> BaseWritingAlgorithm:
     norm_name = str(name).lower().strip()
     
     # Normalize aliases
-    if norm_name in ("hybrid", "default", "realistic"):
+    if norm_name in ("hybrid", "default", "realistic", "natural_human"):
         norm_name = "realistic_hybrid"
-    elif norm_name in ("jerk", "min_jerk"):
+    elif norm_name in ("jerk", "min_jerk", "steady_academic"):
         norm_name = "minimum_jerk"
     elif norm_name in ("power_law", "power", "2/3_power_law"):
         norm_name = "two_thirds_power_law"
     elif norm_name in ("flat", "linear_interpolation"):
         norm_name = "linear"
+    elif norm_name in ("staccato", "expressive", "calligraphy", "expressive_calligraphy"):
+        norm_name = "expressive_staccato"
 
     algo_class = ALGORITHM_REGISTRY.get(norm_name, RealisticHybridAlgorithm)
     return algo_class()
@@ -57,6 +61,7 @@ __all__ = [
     'StopAndGoAlgorithm',
     'OrnsteinUhlenbeckNoiseAlgorithm',
     'LinearInterpolationAlgorithm',
+    'ExpressiveStaccatoAlgorithm',
     'ALGORITHM_REGISTRY',
     'get_writing_algorithm',
     'DEFAULT_ALGORITHM',

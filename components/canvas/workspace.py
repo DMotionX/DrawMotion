@@ -36,6 +36,7 @@ from .view import CustomGraphicsView
 class CanvasWorkspace(QFrame):
     scene_added = Signal(int)
     scene_deleted = Signal(int)
+    scene_reordered = Signal(int, int)
     zoom_changed = Signal(int)
     item_selected = Signal(object) # Emits the AnimatedStrokeItem
     items_changed = Signal(list) # Emits the list of user_items
@@ -84,10 +85,17 @@ class CanvasWorkspace(QFrame):
         self.writing_hand_item.setZValue(9999)
         self.writing_hand_item.hide()
         self.scene.addItem(self.writing_hand_item)
+
+        from .motion_overlay import MotionTrajectoryOverlay
+        self.motion_overlay = MotionTrajectoryOverlay()
+        self.scene.addItem(self.motion_overlay)
+        self._overlay_tracked_item = None
         
         self.animator_engine = AnimatorEngine(self.hand_item, self, writing_hand_item=self.writing_hand_item)
         self.animator_engine.progress_updated.connect(self.animation_progress.emit)
         self.animator_engine.progress_updated.connect(self._on_progress_updated)
+        self.animator_engine.playback_started.connect(self._on_playback_state_changed)
+        self.items_changed.connect(self._on_items_changed_overlay)
         
         # Central Audio Engine
         from core.audio_engine.audio_engine import AudioEngine
@@ -202,12 +210,68 @@ class CanvasWorkspace(QFrame):
     def _on_selection_changed(self):
         try:
             items = self.scene.selectedItems()
-            if items:
-                self.item_selected.emit(items[0])
-            else:
-                self.item_selected.emit(None)
+            selected = items[0] if items else None
+            self.item_selected.emit(selected)
+            self.refresh_motion_overlay()
         except RuntimeError:
             pass
+
+    def _detach_overlay_item_signals(self):
+        prev = getattr(self, "_overlay_tracked_item", None)
+        if prev is not None:
+            for sig_name in ("xChanged", "yChanged", "scaleChanged"):
+                sig = getattr(prev, sig_name, None)
+                if sig is not None:
+                    try:
+                        sig.disconnect(self._on_tracked_item_moved)
+                    except (RuntimeError, TypeError):
+                        pass
+            self._overlay_tracked_item = None
+
+    def _on_tracked_item_moved(self):
+        if hasattr(self, "animator_engine") and (self.animator_engine.timer.isActive() or getattr(self.animator_engine, "is_exporting", False)):
+            return
+        self.refresh_motion_overlay()
+
+    def _on_playback_state_changed(self, is_playing: bool):
+        if is_playing:
+            if hasattr(self, "motion_overlay"):
+                self.motion_overlay.hide()
+        else:
+            self.refresh_motion_overlay()
+
+    def _on_items_changed_overlay(self, _items=None):
+        self.refresh_motion_overlay()
+
+    def refresh_motion_overlay(self):
+        overlay = getattr(self, "motion_overlay", None)
+        if overlay is None:
+            return
+        is_blocked = False
+        if hasattr(self, "animator_engine") and self.animator_engine is not None:
+            is_blocked = self.animator_engine.timer.isActive() or bool(getattr(self.animator_engine, "is_exporting", False))
+        if is_blocked:
+            overlay.hide()
+            return
+        try:
+            items = self.scene.selectedItems()
+            selected = items[0] if items else None
+        except RuntimeError:
+            selected = None
+
+        if selected is not getattr(self, "_overlay_tracked_item", None):
+            self._detach_overlay_item_signals()
+            if selected is not None:
+                for sig_name in ("xChanged", "yChanged", "scaleChanged"):
+                    sig = getattr(selected, sig_name, None)
+                    if sig is not None:
+                        try:
+                            sig.connect(self._on_tracked_item_moved)
+                        except (RuntimeError, TypeError):
+                            pass
+                self._overlay_tracked_item = selected
+
+        overlay.sync_to_item(selected, is_blocked=False)
             
     def add_new_scene(self):
         # Prevent UI lag from Inspector trying to update while scenes are shifting
@@ -267,6 +331,52 @@ class CanvasWorkspace(QFrame):
                 # If all scenes deleted, let the timeline clear out
                 self.items_changed.emit([])
 
+    def reorder_scenes(self, from_idx: int, to_idx: int, record_undo: bool = True):
+        """
+        Reorders artboards in the project.
+        Automatically updates canvas artboard positions, scene indices, and timeline delays.
+        Supports Undo / Redo via QUndoStack.
+        """
+        if from_idx == to_idx:
+            return
+        if not (0 <= from_idx < len(self.artboards)) or not (0 <= to_idx < len(self.artboards)):
+            return
+            
+        if record_undo and hasattr(self, 'undo_stack') and self.undo_stack:
+            from core.commands import ReorderSceneCommand
+            cmd = ReorderSceneCommand(self, from_idx, to_idx)
+            self.undo_stack.push(cmd)
+            return
+
+        self._do_reorder_scenes(from_idx, to_idx)
+
+    def _do_reorder_scenes(self, from_idx: int, to_idx: int):
+        if from_idx == to_idx or not (0 <= from_idx < len(self.artboards)) or not (0 <= to_idx < len(self.artboards)):
+            return
+
+        board = self.artboards.pop(from_idx)
+        self.artboards.insert(to_idx, board)
+
+        # Reposition all artboards sequentially on X axis with standard 400px gap
+        x_offset = 0
+        for b in self.artboards:
+            b.setPos(x_offset, 0)
+            x_offset += b.rect().width() + 400
+
+        # Update board titles and scene numbers ("Scene 1", "Scene 2", ...)
+        self.update_scene_indices()
+
+        # Recalculate global timeline sequence
+        self.distribute_global_time(respect_board_duration=True)
+
+        # Keep current focused scene in sync
+        self.current_scene_index = to_idx
+        self.focus_on_artboard(to_idx)
+
+        # Notify UI components (timeline, left panel)
+        self.scene_reordered.emit(from_idx, to_idx)
+        self.items_changed.emit(self.user_items)
+
     def clear_all(self):
         """Clears all artboards, items, and audio nodes. Leaves the workspace completely empty."""
         self.animator_engine.stop()
@@ -289,6 +399,10 @@ class CanvasWorkspace(QFrame):
         self.undo_stack.clear()
         self.current_scene_index = 0
         
+        if hasattr(self, "motion_overlay"):
+            self._detach_overlay_item_signals()
+            self.motion_overlay.clear_guide()
+
         # Reset animator engine completely
         self.animator_engine.current_time_sec = 0.0
         self.animator_engine.total_time_passed = 0.0
@@ -377,6 +491,8 @@ class CanvasWorkspace(QFrame):
 
     def _on_item_plan_ready(self):
         self.item_loading_state_changed.emit(False)
+        if hasattr(self, 'animator_engine') and self.animator_engine:
+            self.animator_engine.sync_queue(self.get_current_scene_items(), force_recompile=True)
             
     def set_scene_duration_and_scale(self, board, new_dur):
         """

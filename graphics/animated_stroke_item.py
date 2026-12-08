@@ -4,7 +4,7 @@ Features: Draws a QPainterPath over time using the dash pattern technique to sim
 """
 from PySide6.QtWidgets import QGraphicsPathItem
 from PySide6.QtGui import QPen, QColor, QPainterPath, QBrush
-from PySide6.QtCore import Qt, QPointF
+from PySide6.QtCore import Qt, QPointF, QRectF
 
 class AnimatedStrokeItem(QGraphicsPathItem):
     def __init__(self, path: QPainterPath, stroke_color: str = "#000000", fill_color: str = None, width: int = 2):

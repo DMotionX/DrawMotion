@@ -16,7 +16,7 @@ class ClipboardManager(QObject):
         
     def copy(self, item):
         if not item: return
-        
+        self._paste_count = 0
         if hasattr(item, 'to_dict'):
             self.clipboard_data = item.to_dict()
             self.clipboard_type = item.__class__.__name__
@@ -24,6 +24,7 @@ class ClipboardManager(QObject):
             
     def cut(self, item):
         if not item: return
+        self._paste_count = 0
         self.copy(item)
         
         from core.commands import RemoveItemCommand
@@ -41,7 +42,8 @@ class ClipboardManager(QObject):
     def paste(self, target_board=None):
         if not self.has_content(): return
         
-        if target_board is None:
+        from graphics.artboard_item import SceneArtboardItem
+        if not target_board or not isinstance(target_board, SceneArtboardItem):
             if not self.workspace.artboards: return
             target_board = self.workspace.artboards[self.workspace.current_scene_index]
             
@@ -52,13 +54,19 @@ class ClipboardManager(QObject):
         new_id = f"item_{int(time.time()*1000)}_{uuid.uuid4().hex[:8]}"
         data['id'] = new_id
         
-        # Offset slightly
-        if 'transform' in data:
-            data['transform']['x'] += 20
-            data['transform']['y'] += 20
+        # Incremental offset to prevent stacking on consecutive pastes
+        self._paste_count = getattr(self, '_paste_count', 0) + 1
+        offset = 20 * self._paste_count
+        
+        if 'x' in data and 'y' in data:
+            data['x'] += offset
+            data['y'] += offset
+        elif 'transform' in data and isinstance(data['transform'], dict):
+            data['transform']['x'] = data['transform'].get('x', 0) + offset
+            data['transform']['y'] = data['transform'].get('y', 0) + offset
         elif 'pos_x' in data:
-            data['pos_x'] += 20
-            data['pos_y'] += 20
+            data['pos_x'] += offset
+            data['pos_y'] += offset
             
         # Reconstruct based on type
         item_type = self.clipboard_type
@@ -97,15 +105,34 @@ class ClipboardManager(QObject):
             return
             
         if not item: return
+        setattr(item, 'id', new_id)
         
         # Apply auto placement
         item.anim_delay = self.workspace._calculate_auto_placement_delay(target_board)
         item.setParentItem(target_board)
         
+        # Wire up plan calculation and signals
+        if hasattr(item, 'plan_started') and hasattr(item, 'plan_ready'):
+            if hasattr(self.workspace, '_on_item_plan_started'):
+                item.plan_started.connect(self.workspace._on_item_plan_started)
+            if hasattr(self.workspace, '_on_item_plan_ready'):
+                item.plan_ready.connect(self.workspace._on_item_plan_ready)
+                
+        if hasattr(item, 'build_plan_async'):
+            item.build_plan_async()
+        elif hasattr(item, 'update_plan'):
+            item.update_plan()
+            
         from core.commands import AddItemCommand
         cmd = AddItemCommand(self.workspace.scene, item, self.workspace.user_items, f"Paste {item_type}")
         self.workspace.undo_stack.push(cmd)
         
+        # Focus on target artboard if pasting to another scene
+        if target_board in self.workspace.artboards:
+            target_idx = self.workspace.artboards.index(target_board)
+            if target_idx != self.workspace.current_scene_index:
+                self.workspace.focus_on_artboard(target_idx)
+                
         self.workspace.distribute_global_time(respect_board_duration=False)
         self.workspace.items_changed.emit(self.workspace.get_current_scene_items())
         

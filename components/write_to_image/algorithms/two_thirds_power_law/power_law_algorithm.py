@@ -8,6 +8,11 @@ and decisive deceleration at corners and loops.
 
 import numpy as np
 from ..base_algorithm import BaseWritingAlgorithm
+from ...kinematics_profile.pause_scaler import (
+    detect_strokes,
+    compute_chord_curvature,
+    apply_proportional_pauses,
+)
 
 
 def _gaussian_smooth_1d(arr: np.ndarray, sigma: float = 1.8) -> np.ndarray:
@@ -51,59 +56,31 @@ class TwoThirdsPowerLawAlgorithm(BaseWritingAlgorithm):
         seeds_arr = np.array(seeds, dtype=float)
 
         # 1. Segment into strokes via airborne jump detection
-        dists = np.sqrt(np.sum((seeds_arr[1:] - seeds_arr[:-1]) ** 2, axis=1))
-        jump_threshold = 8.0
-        jump_indices = np.where(dists > jump_threshold)[0]
-
-        strokes = []
-        start_idx = 0
-        for j_idx in jump_indices:
-            strokes.append((start_idx, j_idx + 1))
-            start_idx = j_idx + 1
-        strokes.append((start_idx, N))
+        strokes, dists = detect_strokes(seeds_arr, jump_threshold=8.0)
 
         dt_full = np.zeros(N, dtype=float)
 
-        # 2. Process each stroke with pure Power Law dynamics
+        # 2. Process each stroke with true multi-chord Power Law dynamics (Viviani & Terzuolo 1982)
         for stroke_idx, (s_start, s_end) in enumerate(strokes):
             stroke_len = s_end - s_start
             stroke_pts = seeds_arr[s_start:s_end]
 
             if stroke_len <= 2:
-                # Fast tap for micro-dots and accents
-                dt_full[s_start:s_end] = 0.04
+                # Micro-dots and accents
+                dt_full[s_start:s_end] = 0.08
             else:
-                # Gaussian smoothing to suppress discrete rasterization staircase noise
-                smoothed_x = _gaussian_smooth_1d(stroke_pts[:, 0], sigma=1.8)
-                smoothed_y = _gaussian_smooth_1d(stroke_pts[:, 1], sigma=1.8)
-
-                # Spatial velocity and acceleration vectors
-                dx = np.gradient(smoothed_x)
-                dy = np.gradient(smoothed_y)
-                ddx = np.gradient(dx)
-                ddy = np.gradient(dy)
-
-                # Curvature Kappa calculation: |dx*ddy - dy*ddx| / (dx^2 + dy^2)^(3/2)
-                speed_sq = dx ** 2 + dy ** 2
-                speed_sq[speed_sq < 1e-4] = 1e-4
-                kappa = np.abs(dx * ddy - dy * ddx) / (speed_sq ** 1.5)
-                kappa_clamped = np.clip(kappa, 0.02, 3.5)
-
-                # Two-Thirds Power Law: v ~ kappa^(-1/3) with low-pass damping
-                v_power = kappa_clamped ** (-1.0 / 3.0)
-                v_raw = np.clip(v_power, 0.4, 2.8)
-                velocity = _gaussian_smooth_1d(v_raw, sigma=1.2)
-                velocity = np.clip(velocity, 0.4, 2.8)
+                kappa = compute_chord_curvature(stroke_pts, chord_window=4)
+                # Two-Thirds Power Law: v ~ kappa^(-1/3) with pronounced straight-vs-corner range
+                v_power = kappa ** (-1.0 / 3.0)
+                velocity = np.clip(v_power, 0.32, 3.6)
 
                 # Differential time: dt = ds / v
                 s_dists = np.sqrt(np.sum((stroke_pts[1:] - stroke_pts[:-1]) ** 2, axis=1))
                 s_dists = np.concatenate(([1.0], s_dists))
                 dt_full[s_start:s_end] = s_dists / velocity
 
-            # Airborne ballistic penalty between disjoint strokes
-            if stroke_idx > 0:
-                jump_dist = dists[s_start - 1]
-                dt_full[s_start] += (jump_dist / 18.0) + 0.03
+        # Proportional pen-lift dwell pauses across disjoint strokes (~14%)
+        apply_proportional_pauses(dt_full, strokes, dists, pause_budget_ratio=0.14)
 
         # 3. Cumulative integration and normalization
         times = np.cumsum(dt_full)

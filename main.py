@@ -490,6 +490,7 @@ class WhiteInkMainWindow(QMainWindow):
         self.left_panel.scene_deleted.connect(self.center_workspace.delete_scene)
         self.center_workspace.scene_added.connect(self.left_panel.add_scene_item)
         self.center_workspace.scene_deleted.connect(self.left_panel.remove_scene_item)
+        self.center_workspace.scene_reordered.connect(self.left_panel.reorder_scene_items)
         self.left_panel.scene_selected.connect(self.center_workspace.focus_on_artboard)
         self.left_panel.asset_selected.connect(self.center_workspace.add_image_from_path)
         self.left_panel.image_uploaded.connect(self.center_workspace.add_image_from_path)

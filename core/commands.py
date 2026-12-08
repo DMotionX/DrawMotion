@@ -30,6 +30,19 @@ class AddItemCommand(QUndoCommand):
         if self.parent_item and hasattr(self.parent_item, 'duration'):
             self.parent_item.duration = self.prev_duration
 
+class ReorderSceneCommand(QUndoCommand):
+    def __init__(self, workspace, from_idx, to_idx, description="Reorder Scenes"):
+        super().__init__(description)
+        self.workspace = workspace
+        self.from_idx = from_idx
+        self.to_idx = to_idx
+
+    def redo(self):
+        self.workspace._do_reorder_scenes(self.from_idx, self.to_idx)
+
+    def undo(self):
+        self.workspace._do_reorder_scenes(self.to_idx, self.from_idx)
+
 class RemoveItemCommand(QUndoCommand):
     def __init__(self, scene, item, user_items_list, description="Remove Item"):
         super().__init__(description)

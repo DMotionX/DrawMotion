@@ -13,27 +13,85 @@ from components.widgets.timeline_track import DraggableBlock, TransitionBlock
 
 
 class SceneDraggableBlock(DraggableBlock):
-    """DraggableBlock that also focuses the artboard when clicked (not dragged)."""
+    """DraggableBlock that also focuses the artboard when clicked (not dragged), and allows scene reordering via drag-and-drop or context menu."""
     def __init__(self, data, pixels_per_second, workspace, scene_index, is_last_scene=False, parent=None):
         super().__init__(data, pixels_per_second, parent)
         self._workspace = workspace
         self._scene_index = scene_index
+        self._is_dragging_scene = False
+        self._drag_start_pos = None
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            if event.position().x() > self.width() - 10:
+                super().mousePressEvent(event)
+            else:
+                self._drag_start_pos = event.globalPosition()
+                self._is_dragging_scene = False
+                event.accept()
+        else:
+            super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if getattr(self, '_resizing', False):
+            super().mouseMoveEvent(event)
+            return
+
+        if event.buttons() & Qt.MouseButton.LeftButton and self._drag_start_pos is not None:
+            dist = (event.globalPosition() - self._drag_start_pos).manhattanLength()
+            if dist > 8:
+                self._is_dragging_scene = True
+                self.setCursor(Qt.CursorShape.ClosedHandCursor)
+                event.accept()
+                return
+
+        super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event):
-        # Capture the state BEFORE super() clears it
         was_resizing = getattr(self, '_resizing', False)
-        
-        # Let DraggableBlock handle resize and workspace notifications first
-        super().mouseReleaseEvent(event)
-        
-        # Then focus on this scene (only if not resizing)
-        if not was_resizing and self._workspace:
+        was_dragging_scene = getattr(self, '_is_dragging_scene', False)
+        self._is_dragging_scene = False
+        self._drag_start_pos = None
+        self.setCursor(Qt.CursorShape.ArrowCursor)
+
+        if was_resizing:
+            super().mouseReleaseEvent(event)
+            return
+
+        if was_dragging_scene and self._workspace and hasattr(self._workspace, 'artboards'):
+            release_x = event.globalPosition().x()
+            parent_row = self.parentWidget()
+            while parent_row and not isinstance(parent_row, ScenesLayerRow):
+                parent_row = parent_row.parentWidget()
+
+            target_idx = None
+            if parent_row:
+                blocks = [w for w in parent_row.findChildren(SceneDraggableBlock)]
+                blocks.sort(key=lambda b: getattr(b, '_scene_index', 0))
+                for b in blocks:
+                    tl = b.mapToGlobal(b.rect().topLeft()).x()
+                    br = b.mapToGlobal(b.rect().bottomRight()).x()
+                    if tl <= release_x <= br:
+                        target_idx = getattr(b, '_scene_index', None)
+                        break
+
+                if target_idx is None and blocks:
+                    first_tl = blocks[0].mapToGlobal(blocks[0].rect().topLeft()).x()
+                    last_br = blocks[-1].mapToGlobal(blocks[-1].rect().bottomRight()).x()
+                    if release_x < first_tl:
+                        target_idx = 0
+                    elif release_x > last_br:
+                        target_idx = len(blocks) - 1
+
+            if target_idx is not None and target_idx != self._scene_index:
+                self._workspace.reorder_scenes(self._scene_index, target_idx)
+                return
+
+        # Simple click (no drag and no resize): focus on scene
+        if self._workspace:
             try:
                 self._workspace.focus_on_artboard(self._scene_index)
-                
-                # Jump the timeline to the end of the scene to reveal all its items
                 if hasattr(self._workspace, 'animator_engine') and self.data:
-                    # Seek just slightly before the end to avoid triggering the next scene's focus
                     end_time = self.data['start'] + self.data['duration'] - 0.01
                     self._workspace.animator_engine.seek(end_time)
             except Exception:
@@ -53,6 +111,15 @@ class SceneDraggableBlock(DraggableBlock):
         focus_action = menu.addAction("Focus on Scene Canvas")
         menu.addSeparator()
         
+        move_left_action = menu.addAction("◀ Move Scene Left")
+        move_right_action = menu.addAction("▶ Move Scene Right")
+        total_scenes = len(self._workspace.artboards) if self._workspace and hasattr(self._workspace, 'artboards') else 1
+        if self._scene_index <= 0:
+            move_left_action.setEnabled(False)
+        if self._scene_index >= total_scenes - 1:
+            move_right_action.setEnabled(False)
+        menu.addSeparator()
+
         add_action = menu.addAction("Add Scene")
         delete_scene_action = menu.addAction("Delete Scene")
         menu.addSeparator()
@@ -81,6 +148,12 @@ class SceneDraggableBlock(DraggableBlock):
                     self._workspace.focus_on_artboard(self._scene_index)
                 except Exception:
                     pass
+        elif action == move_left_action:
+            if self._workspace and self._scene_index > 0:
+                self._workspace.reorder_scenes(self._scene_index, self._scene_index - 1)
+        elif action == move_right_action:
+            if self._workspace and hasattr(self._workspace, 'artboards') and self._scene_index < len(self._workspace.artboards) - 1:
+                self._workspace.reorder_scenes(self._scene_index, self._scene_index + 1)
         elif action == add_action:
             if self._workspace and hasattr(self._workspace, 'add_new_scene'):
                 self._workspace.add_new_scene()
@@ -159,7 +232,7 @@ class ScenesLayerRow(BaseLayerRow):
             is_active = (i == self._workspace.current_scene_index) if self._workspace else False
             blocks.append({'start': current_time, 'duration': dur,
                            'color': self.ACCENT_COLOR,
-                           'label': f'Scene', 'item': board, 'is_scene_block': True,
+                           'label': f'Scene {i + 1}', 'item': board, 'is_scene_block': True,
                            'is_active': is_active})
                 
             current_time += dur

@@ -29,7 +29,9 @@ class SmartScheduler:
                 'type': 'draw',
                 'item': item,
                 'start': start_time,
-                'end': end_time
+                'end': end_time,
+                'drawing_style': getattr(item, 'drawing_style', None),
+                'segment_count': len(getattr(item, '_timed_segments', []))
             })
             
             current_time = end_time

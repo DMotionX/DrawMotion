@@ -1,4 +1,5 @@
 import os
+import re
 import time
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QProgressBar, QMessageBox, QFrame
@@ -7,6 +8,7 @@ from PySide6.QtCore import Qt, QUrl, QSize, QEvent
 from PySide6.QtGui import QDesktopServices
 from utils.theme import THEME_COLORS
 from utils.icons import get_icon
+from utils.paths import resource_path
 from core.updater import UpdateCheckerThread, CURRENT_VERSION
 from core.update_engine.ui import FastUpdateDialog
 from .project_settings import SettingsSection, divider
@@ -587,32 +589,68 @@ class UpdateSettings(SettingsSection):
         self.check_btn.setText("Retry Check")
         self.check_btn.setEnabled(True)
 
-    def _show_whats_new(self):
-        """Displays current release highlights in the polished scrollable dialog."""
-        changelog_path = os.path.join(os.path.dirname(__file__), "..", "..", "..", "CHANGELOG.md")
-        changelog_text = ""
-        if os.path.exists(changelog_path):
-            try:
-                with open(changelog_path, "r", encoding="utf-8") as f:
-                    changelog_text = f.read()
-            except Exception:
-                pass
-                
+    @staticmethod
+    def _extract_current_release_notes(changelog_text: str, version: str) -> str:
+        """Extracts only the section matching `version` from CHANGELOG markdown."""
         if not changelog_text:
-            changelog_text = (
-                f"### DrawMotion Studio v{CURRENT_VERSION}\n\n"
-                "- Full offline local-first vector animation.\n"
-                "- High-speed parallel update engine.\n"
-                "- Pure C++ & Rust hardware-assisted architecture."
-            )
-            
+            return ""
+        clean_ver = str(version).strip().lstrip("v")
+        pattern = re.compile(
+            rf"^##\s*\[?v?{re.escape(clean_ver)}\]?(?:\s*-\s*.*)?$",
+            re.IGNORECASE | re.MULTILINE,
+        )
+        match = pattern.search(changelog_text)
+        if not match:
+            return ""
+
+        rest = changelog_text[match.end():].lstrip("\r\n")
+        collected = []
+        for line in rest.splitlines():
+            stripped = line.strip()
+            if stripped == "---" or re.match(r"^##\s*\[", stripped):
+                break
+            collected.append(line)
+        return "\n".join(collected).strip()
+
+    @staticmethod
+    def _default_release_notes(version: str) -> str:
+        """Fallback highlights reflecting the active studio release."""
+        clean_ver = str(version).strip().lstrip("v")
+        return (
+            f"### DrawMotion Studio v{clean_ver}\n\n"
+            "* **Handwriting Engine & Crisp Live Rendering:** Unified `Natural Human` (Two-Pass) and `Steady Academic` profiles, upgraded progressive reveal to `uint16` (65,534 steps) with `2.5x/5.0x` area mipmaps and `SmoothTransformation`, plus damped wrist tilt and airborne pen lift.\n"
+            "* **Physics-Driven Motion Graphics:** Added `Damped Spring (Physics)` easing, velocity-coupled inertia tilt, directional hand retreat vectors, three new presets (`Spring & Snap`, `Pendulum Swing`, `Kinetic Soft Float`), and a live isolated canvas trajectory overlay.\n"
+            "* **Security & Export Reliability:** Enforced `8192x8192` QImage memory guards, cache path confinement, `NaN`/`Inf` input sanitization, and fixed selected-item export rendering.\n"
+            "* **Studio Workflow:** Added drag-and-drop scene reordering, cross-scene clipboard paste/duplicate, folder organization, and real-time drawing style updates."
+        )
+
+    def _show_whats_new(self):
+        """Displays highlights strictly for the current application release."""
+        candidate_paths = [
+            resource_path("CHANGELOG.md"),
+            os.path.join(os.path.dirname(__file__), "..", "..", "..", "CHANGELOG.md"),
+        ]
+        raw_changelog = ""
+        for path in candidate_paths:
+            if path and os.path.exists(path):
+                try:
+                    with open(path, "r", encoding="utf-8") as f:
+                        raw_changelog = f.read()
+                    if raw_changelog.strip():
+                        break
+                except Exception:
+                    pass
+
+        release_notes = self._extract_current_release_notes(raw_changelog, CURRENT_VERSION)
+        if not release_notes:
+            release_notes = self._default_release_notes(CURRENT_VERSION)
+
         dialog = FastUpdateDialog({
             "version": CURRENT_VERSION,
-            "changelog": changelog_text,
-            "url": ""
+            "changelog": release_notes,
+            "url": "",
+            "is_release_notes": True,
         }, self)
-        dialog.update_btn.setVisible(False)
-        dialog.skip_btn.setText("Close")
         dialog.exec()
 
     def _open_legal_policies(self):

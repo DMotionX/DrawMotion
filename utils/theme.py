@@ -60,6 +60,16 @@ def get_global_qss() -> str:
             background-color: {THEME_COLORS['surface']};
             color: {THEME_COLORS['primary_green']};
         }}
+        QLineEdit QToolButton {{
+            background-color: transparent;
+            border: none;
+            min-width: 0px;
+            max-width: 20px;
+            min-height: 0px;
+            max-height: 20px;
+            padding: 0px;
+            margin: 0px;
+        }}
         
         /* Standard Buttons */
         QPushButton {{

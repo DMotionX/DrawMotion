@@ -16,7 +16,13 @@ class FastUpdateDialog(QDialog):
     def __init__(self, update_info, parent=None):
         super().__init__(parent)
         self.update_info = update_info
-        self.setWindowTitle("DrawMotion - Update Available")
+        ver = str(self.update_info.get("version", CURRENT_VERSION)).lstrip("v")
+        self.is_release_notes = bool(self.update_info.get("is_release_notes", False))
+
+        if self.is_release_notes:
+            self.setWindowTitle(f"DrawMotion - Release Notes (v{ver})")
+        else:
+            self.setWindowTitle("DrawMotion - Update Available")
         self.setWindowIcon(get_icon("update", THEME_COLORS['primary_green']))
         self.setFixedSize(560, 520)
         self.setWindowFlags(Qt.WindowType.Window | Qt.WindowType.WindowMinimizeButtonHint | Qt.WindowType.WindowCloseButtonHint)
@@ -33,12 +39,18 @@ class FastUpdateDialog(QDialog):
         layout.setSpacing(14)
         
         # Header
-        title_lbl = QLabel(f"Version {self.update_info.get('version', '')} is available! (Current: {CURRENT_VERSION})")
+        if self.is_release_notes:
+            header_text = f"DrawMotion Studio v{ver} — Release Highlights"
+            subtitle_text = f"What's New in v{ver}:"
+        else:
+            header_text = f"Version {ver} is available! (Current: {CURRENT_VERSION})"
+            subtitle_text = "What's New in this Release:"
+        title_lbl = QLabel(header_text)
         title_lbl.setStyleSheet(f"font-size: 16px; font-weight: bold; color: {THEME_COLORS['primary_green']};")
         title_lbl.setAlignment(Qt.AlignmentFlag.AlignLeft)
         layout.addWidget(title_lbl)
         
-        subtitle_lbl = QLabel("What's New in this Release:")
+        subtitle_lbl = QLabel(subtitle_text)
         subtitle_lbl.setStyleSheet(f"font-size: 12px; font-weight: bold; color: {THEME_COLORS['text_secondary']};")
         layout.addWidget(subtitle_lbl)
         
@@ -179,6 +191,11 @@ class FastUpdateDialog(QDialog):
         """)
         self.update_btn.clicked.connect(self._start_fast_download)
         btn_layout.addWidget(self.update_btn)
+
+        if self.is_release_notes:
+            self.browser_btn.setVisible(False)
+            self.update_btn.setVisible(False)
+            self.skip_btn.setText("Close")
         
         layout.addLayout(btn_layout)
         self.worker = None

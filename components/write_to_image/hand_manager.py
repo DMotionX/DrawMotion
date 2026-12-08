@@ -10,6 +10,7 @@ from PySide6.QtGui import QPixmap
 from PySide6.QtCore import Qt, QPointF
 from core.settings_manager import SettingsManager
 from .hand_catalog import WritingHandCatalog, DEFAULT_HAND_TYPE, DEFAULT_STYLE_ID
+from .hand_dynamics import WristTiltController, AirborneLiftController
 
 
 class WritingHandItem(QGraphicsPixmapItem):
@@ -17,10 +18,14 @@ class WritingHandItem(QGraphicsPixmapItem):
     Dedicated QGraphicsPixmapItem specifically for text handwriting animations.
     Decoupled completely from whiteboard drawing HandItem to eliminate regression risks.
     """
-    BASE_RENDER_WIDTH = 500  # Standard crisp texture width for 60 FPS rendering
+    BASE_RENDER_WIDTH = 900  # Standard crisp texture width for 60 FPS rendering
 
     def __init__(self, scene=None):
         super().__init__()
+        self._wrist_tilt = WristTiltController()
+        self._airborne_lift = AirborneLiftController()
+        self._base_scale = 1.0
+        self.setTransformationMode(Qt.TransformationMode.SmoothTransformation)
         self.setZValue(9999)  # Keep writing hand above all canvas items
         self.hide()
 
@@ -74,6 +79,7 @@ class WritingHandItem(QGraphicsPixmapItem):
             Qt.TransformationMode.SmoothTransformation
         )
         self.setPixmap(scaled_pixmap)
+        self.setTransformationMode(Qt.TransformationMode.SmoothTransformation)
 
         # Calculate exact tip offset relative to scaled pixmap
         scale_ratio = self.BASE_RENDER_WIDTH / float(raw_pixmap.width())
@@ -169,14 +175,40 @@ class WritingHandItem(QGraphicsPixmapItem):
 
         if item is not None:
             self.update_item_scale(item)
-
-        self.setPos(scene_tip_pos)
+        self._base_scale = float(self.scale())
 
         if is_writing:
+            lift_y, scale_mult = self._airborne_lift.update(
+                scene_tip_pos,
+                item=item,
+                is_writing=True,
+            )
+            self.setPos(QPointF(scene_tip_pos.x(), scene_tip_pos.y() + lift_y))
+            self.setScale(self._base_scale * scale_mult)
+
+            tilt_angle = self._wrist_tilt.update(
+                scene_tip_pos,
+                item=item,
+                hand_type=self.current_hand_type,
+                is_writing=True,
+            )
+            self.setRotation(tilt_angle)
             if not self.isVisible():
                 self.show()
         else:
+            self.setPos(scene_tip_pos)
             self.hide()
+
+    def hide(self):
+        """Resets dynamic wrist tilt and airborne lift cleanly whenever hidden or stopped."""
+        if hasattr(self, "_wrist_tilt") and self._wrist_tilt is not None:
+            self._wrist_tilt.reset()
+        if hasattr(self, "_airborne_lift") and self._airborne_lift is not None:
+            self._airborne_lift.reset()
+        self.setRotation(0.0)
+        if hasattr(self, "_base_scale") and self._base_scale > 0.0:
+            self.setScale(self._base_scale)
+        super().hide()
 
 
 class TextHandManager:
