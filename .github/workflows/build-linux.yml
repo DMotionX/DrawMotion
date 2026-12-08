@@ -61,6 +61,28 @@ jobs:
         run: |
           rm -rf assets/uploads assets/library *.sqlite
 
+      - name: Remove Stray PySide6 Object Files
+        run: |
+          python - <<'EOF'
+          import pathlib, shutil, PySide6
+
+          pyside_dir = pathlib.Path(PySide6.__file__).parent
+          removed = []
+          for obj_file in pyside_dir.rglob("*.o"):
+              if obj_file.is_file():
+                  obj_file.unlink()
+                  removed.append(str(obj_file))
+
+          for obj_dir in list(pyside_dir.rglob("objects-*")):
+              if obj_dir.is_dir():
+                  shutil.rmtree(obj_dir)
+                  removed.append(str(obj_dir))
+
+          print(f"Removed {len(removed)} stray PySide6 build artifacts.")
+          for item in removed[:20]:
+              print(" -", item)
+          EOF
+
       - name: Build Standalone Executable with Nuitka
         run: |
           python -m nuitka --standalone \
