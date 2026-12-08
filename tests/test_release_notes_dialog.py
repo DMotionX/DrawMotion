@@ -79,9 +79,11 @@ def test_update_settings_shows_current_version_notes_and_modern_fallback(qtbot, 
     live_info = captured_payloads[0]
     assert live_info["is_release_notes"] is True
     assert "## [1.7.14]" not in live_info["changelog"]
+    assert "## [1.8.0]" not in live_info["changelog"]
     assert "Spring & Snap" in live_info["changelog"]
+    assert "Linux Packaging" in live_info["changelog"]
 
-    # 2. Even if CHANGELOG.md is missing, fallback shows modern v1.8.0 highlights
+    # 2. Even if CHANGELOG.md is missing, fallback shows modern highlights + Linux fix
     missing_file = str(tmp_path / "does_not_exist.md")
     with patch.object(update_settings_mod, "resource_path", return_value=missing_file), \
          patch("components.settings.components.update_settings.os.path.exists", return_value=False), \
@@ -92,3 +94,4 @@ def test_update_settings_shows_current_version_notes_and_modern_fallback(qtbot, 
     assert fallback_info["is_release_notes"] is True
     assert "High-speed parallel update engine" not in fallback_info["changelog"]
     assert "Damped Spring (Physics)" in fallback_info["changelog"]
+    assert "Unified Linux" in fallback_info["changelog"]

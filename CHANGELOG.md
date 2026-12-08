@@ -4,6 +4,53 @@ All notable changes to this project are documented in this file.
 
 This project adheres to Semantic Versioning (`MAJOR.MINOR.PATCH`).
 
+## [1.8.1] - 2026-12-08
+
+### Unified Cross-Platform Release (Windows, Microsoft Store & Linux Packaging Fix) + Full v1.8.0 Studio Upgrade
+
+Following the initial `v1.8.0` release (which shipped successfully for Windows Setup and Microsoft Store MSIX), `v1.8.1` resolves the Linux standalone packaging blockers so all platforms ship together automatically from one unified release while retaining every engine, workflow, and security feature introduced in `v1.8.0`.
+
+#### Linux Packaging & CI Build Fix (`v1.8.1` Resolution)
+* **Resolved Linux Nuitka Static FFmpeg & QML Object Packaging Errors:**
+  - During `v1.8.0` CI packaging, the automated Linux workflow failed due to three environment/packaging issues: (1) `Nuitka 4.4.1` aborted with a fatal `ldd` exit-code error (`not a dynamic executable`) while scanning the statically-linked `ffmpeg-linux-x86_64-v7.0.2` binary bundled by `imageio-ffmpeg`, (2) the Linux `PySide6==6.11.1` wheel shipped leftover CMake `.cpp.o` build object files under `PySide6/qml/Qt/labs/assetdownloader/objects-RelWithDebInfo/`, causing `patchelf: wrong ELF type`, and (3) manual `workflow_dispatch` branch runs passed branch names into `dpkg-deb` `Version:` instead of a numeric version.
+  - Resolved by pinning verified `Nuitka 4.1.3` on Linux CI, stripping stray `*.o` and `objects-*` artifacts before bundling, enabling explicit `qml` Qt plugins, validating runtime `ffmpeg -version` post-build, and resolving a valid Debian package version cleanly—producing verified `.AppImage`, `.deb`, and `.tar.gz` releases alongside Windows and MS Store.
+
+#### Handwriting Engine, Crisp Rendering & Hand Dynamics (`Write-to-Image`)
+* **Unified Kinematics Resolver & Instant Preview (`kinematics_profile`):** Resolved algorithm shadowing between `writing_algorithm` and `algorithm_style` via `resolve_writing_algorithm()`, adding lightweight `regenerate_time_map()` recalculation on style switches in the Inspector without regenerating cached PNG assets.
+* **Refined Stutter-Free Handwriting Profiles:** Calibrated stroke cadence and word-boundary timing (`pause_scaler.py` and `stroke_orchestrator.py`) around two fluid, distinct profiles:
+  - **Natural Human (Two-Pass Calligraphy Flow):** Continuous smooth primary word strokes followed naturally by dots, nuqat, and diacritics with gentle breathing transitions.
+  - **Steady Academic (Smooth Unbroken Glide):** Calm, sequential, constant-rate flow ideal for formal explanations and captions.
+* **Crisp 60 FPS Display Pyramid & 16-Bit Progressive Reveal (`render_quality`):**
+  - Upgraded internal progressive timing maps to `uint16` (`65,534` steps with reserved `65535` background), eliminating coarse character-level stepping, late end-of-sentence pops, and faint opacity washouts.
+  - Introduced `TextDisplayPyramid` using exact `2:1` `cv2.INTER_AREA` downsampling (`2.5x` workspace preview / `5.0x` zoomed editing & export) composited strictly at `1:1` physical pixels with 1px stroke halo time-map dilation (`_downsample_time_map`) for crisp glyph outlines.
+  - Enabled `Qt.TransformationMode.SmoothTransformation` on `WritingHandItem` and increased `BASE_RENDER_WIDTH` to `900px` while preserving calibrated scene dimensions.
+* **Ergonomic Hand Physics (`hand_dynamics`):** Added EMA-damped `WristTiltController` (`±5.5°`) and `AirborneLiftController` for natural wrist inclination and inter-word/diacritic pen hops, with immediate zero-drift reset on stop/hide and instant toggle control via `writing_hand_dynamics`.
+
+#### Physics-Driven Motion Graphics Engine & Visual Trajectory Guides
+* **Harmonic Damped Spring Physics (`core/motion_engine/spring_physics/`):** Implemented exact boundary-normalized `damped_spring_ease` supporting underdamped, critically damped, and overdamped regimes, wired into `MotionSolver` and the Inspector as **Damped Spring (Physics)** (`spring`).
+* **Inertia Tilt & Directional Hand Retreat:** Activated velocity-coupled rotational inertia (`inertia_tilt.py`) across `hand_drag`, `hand_push`, `slide`, and `arc_glide` with guaranteed `0.0°` settle (`Zero-Drift`), and replaced fixed `+600, +500` hand retreat offsets with entry-aware exit trajectories (`retreat_vector.py`).
+* **Modular Preset System & Three New Motion Styles (`core/motion_engine/presets/`):**
+  - **Spring & Snap:** Directional damped-spring launch with centered scale overshoot, inertia lean, and arrival snap cue.
+  - **Pendulum Swing:** Damped rotational pendulum oscillation settling smoothly at rest.
+  - **Kinetic Soft Float:** Airy presentation float with vertical buoyancy and smooth opacity transition.
+* **Isolated Canvas Motion Trajectory Overlay (`components/canvas/motion_overlay/`):** Added `MotionTrajectoryOverlay` to display dashed directional vector paths and arrowheads (or concentric focus rings) whenever a Motion item is selected; updates live during drag or Inspector edits and hides automatically during playback and video export without polluting `user_items`, `SmartScheduler`, or `.drawmotion` saves.
+
+#### Security Hardening, Export Stability & Payload Guards
+* **Engine Payload Sanitizer (`core/security_engine/engine_guards/`):**
+  - **Path Traversal & Null-Byte Isolation:** Enforced `sanitize_cache_id()` and `build_safe_cache_paths()` validated through `SecurityEngine.is_safe_path()` to confine all `render_text_to_image()` assets strictly inside `assets/write_to_image/`.
+  - **QImage Memory / DoS Ceiling & Numeric Validation:** Enforced an `8192×8192` pixel cap (`clamp_text_image_dimensions`) and shielded `WriteToImageGraphicsItem.from_dict()`, `sanitize_char_map()`, `sanitize_motion_settings()`, `MotionEngine`, and `MotionSolver` against `NaN`, `Inf`, negative durations, and JSON type confusion.
+* **Export Pipeline Fix:** Resolved a missing `QRectF` import in `AnimatedStrokeItem.paint()` uncovered during selected-item frame export verification.
+
+#### Studio Workflow, Timeline & Workspace Enhancements
+* **Drag-and-Drop Scene Reordering:** Added full scene reordering across the Timeline (`scenes_layer.py`) and Left Panel scene cards (`panel.py`) backed by undoable command synchronization (`core/commands.py`).
+* **Cross-Scene Clipboard & Context Duplication:** Enabled copy/paste and right-click duplicate operations directly onto the clicked target artboard across scenes (`clipboard_manager.py`, `view.py`).
+* **Asset Library Folders & Real-Time Algorithm Refresh:** Added folder organization dialogs and instant `AnimatedImageItem` drawing style updates without requiring scene switching.
+
+#### Automated Testing & Verification
+* **Comprehensive Regression & Security Audit Suite:** Expanded automated test coverage across writing kinematics, render quality, spring motion physics, payload sanitization, Zip-Slip resistance, studio workflows, and dual-engine frame-by-frame export verification.
+
+---
+
 ## [1.8.0] - 2026-12-07
 
 ### Physics-Driven Motion Graphics Engine, Crisp Two-Pass Handwriting, Live Trajectory Overlay & Security Hardening

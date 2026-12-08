@@ -9,7 +9,7 @@ from PySide6.QtCore import Qt, QThread, Signal, QObject
 from utils.theme import THEME_COLORS
 
 # Current application version
-CURRENT_VERSION = "1.8.0"
+CURRENT_VERSION = "1.8.1"
 
 # Official public open-source repository
 GITHUB_REPO = "DMotionX/DrawMotion"

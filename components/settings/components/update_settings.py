@@ -618,6 +618,7 @@ class UpdateSettings(SettingsSection):
         clean_ver = str(version).strip().lstrip("v")
         return (
             f"### DrawMotion Studio v{clean_ver}\n\n"
+            "* **Unified Linux & Cross-Platform Packaging Fix (v1.8.1):** Resolved Linux Nuitka static FFmpeg `ldd` failure, stray PySide6 `.cpp.o` `patchelf` errors, and Debian package versioning so Windows, Microsoft Store, and Linux ship together cleanly.\n"
             "* **Handwriting Engine & Crisp Live Rendering:** Unified `Natural Human` (Two-Pass) and `Steady Academic` profiles, upgraded progressive reveal to `uint16` (65,534 steps) with `2.5x/5.0x` area mipmaps and `SmoothTransformation`, plus damped wrist tilt and airborne pen lift.\n"
             "* **Physics-Driven Motion Graphics:** Added `Damped Spring (Physics)` easing, velocity-coupled inertia tilt, directional hand retreat vectors, three new presets (`Spring & Snap`, `Pendulum Swing`, `Kinetic Soft Float`), and a live isolated canvas trajectory overlay.\n"
             "* **Security & Export Reliability:** Enforced `8192x8192` QImage memory guards, cache path confinement, `NaN`/`Inf` input sanitization, and fixed selected-item export rendering.\n"
