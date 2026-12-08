@@ -152,8 +152,12 @@ jobs:
           MimeType=application/x-drawmotion;
           EOF
 
-          VERSION=${GITHUB_REF_NAME#v}
-          if [ -z "$VERSION" ]; then VERSION="1.7.10"; fi
+          RAW_VER="${GITHUB_REF_NAME#v}"
+          if [[ "$RAW_VER" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)*([-.~+][0-9A-Za-z.+-]+)?$ ]]; then
+            VERSION="$RAW_VER"
+          else
+            VERSION=$(python -c "import pathlib, re; t = pathlib.Path('core/updater.py').read_text(encoding='utf-8'); m = re.search(r'CURRENT_VERSION\s*=\s*.([0-9][0-9A-Za-z.+~-]*)', t); print(m.group(1) if m else '1.8.0')")
+          fi
 
           cat << EOF > deb_staging/DEBIAN/control
           Package: drawmotion
